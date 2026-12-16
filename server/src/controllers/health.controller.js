@@ -1,3 +1,6 @@
+/**
+ * TẬP TIN: controllers/health.controller.js – VAI TRÒ: GET /api/health: kiểm tra API đang chạy và đã nối được CSDL.
+ */
 import { pingDatabase } from '../config/db.js';
 
 // GET /api/health - kiểm tra API và kết nối CSDL

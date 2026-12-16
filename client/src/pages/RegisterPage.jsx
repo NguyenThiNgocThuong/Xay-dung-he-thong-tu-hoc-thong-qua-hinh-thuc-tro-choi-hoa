@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router';
 import AuthShell, { Field, FormError } from '../components/AuthShell.jsx';
 import { errorMessage } from '../api/http.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { rememberEmail } from '../data/savedEmails.js';
 
 export default function RegisterPage() {
   const { user, register } = useAuth();
@@ -22,7 +23,8 @@ export default function RegisterPage() {
     setBusy(true);
     try {
       const res = await register({ displayName: form.displayName.trim(), email: form.email.trim(), password: form.password });
-      // Chưa có dịch vụ gửi email: ngoài môi trường thật, server trả mã xác minh để đi thẳng tới trang xác minh
+      rememberEmail(form.email); // lần sau đăng nhập được gợi ý sẵn email này
+      // Server chưa cấu hình gửi email thì trả mã xác minh để đi thẳng tới trang xác minh; có email thì người dùng mở link trong hộp thư
       navigate(res.verificationToken ? `/verify-email?token=${res.verificationToken}` : '/', { replace: true });
     } catch (err) {
       setError(errorMessage(err));

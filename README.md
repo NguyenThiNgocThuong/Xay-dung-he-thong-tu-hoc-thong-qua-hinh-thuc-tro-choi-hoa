@@ -43,16 +43,16 @@ Mô hình dữ liệu mức quan niệm (CDM) gồm **13 thực thể** đã ch�
 │   └── src/
 │       ├── api/            # axios + hàm gọi API
 │       ├── components/     # UI dùng chung (Layout, ThemeToggle...)
-│       ├── data/           # dữ liệu mẫu cho tới khi có API
-│       ├── pages/          # Home, Study (mục tiêu), Pet, Garden
+│       ├── data/           # biểu tượng vật phẩm, bản sao luật (mở rộng vườn, mốc thú cưng)
+│       ├── pages/          # Home, Study (mục tiêu), Pet, Garden, Shop, Admin, Profile, đăng nhập...
 │       └── three/          # PetScene + Pet (thú cưng), GardenScene + Plant (vườn)
 ├── server/                 # Node.js/Express
 │   ├── scripts/            # seed-demo.js: tạo tài khoản demo
 │   └── src/
 │       ├── config/         # env, kết nối MySQL, luật trò chơi hóa
 │       ├── routes/  controllers/  middlewares/  utils/
-│       └── (Đợt 2+) services/  models/
-├── database/               # schema.sql, seed.sql
+│       └── services/       # trò chơi hóa, thú cưng, khu vườn, kho đồ
+├── database/               # schema.sql, seed.sql, migrations/ (nâng cấp CSDL cũ)
 ├── docs/                   # sơ đồ CDM (PNG, PDF)
 └── scripts/dev.js          # chạy server + client bằng một lệnh
 ```
@@ -67,9 +67,24 @@ Mở http://localhost/phpmyadmin → tab **SQL**:
 2. dán tiếp `database/seed.sql` → **Go** (danh mục vật phẩm cửa hàng)
 
 > `schema.sql` xóa và tạo lại CSDL `study_garden` từ đầu, chỉ chạy lại khi muốn làm mới toàn bộ dữ liệu.
+>
+> **Đã có CSDL từ Đợt 1–2?** Không cần chạy lại `schema.sql`: dán lần lượt `database/migrations/dot3_plants_zone.sql`, `dot3_pets_species.sql`, `dot3_pets_collection.sql` vào tab SQL, mỗi file một lần (thêm khu vực cho cây trồng, bộ sưu tập nhiều bé thú cưng, giữ nguyên dữ liệu), rồi chạy lại `npm run seed:demo` để tài khoản demo có kho đồ.
 
 ### 2. Cấu hình server
 Sao chép `server/.env.example` thành `server/.env`, chỉnh `DB_USER` / `DB_PASSWORD` nếu MySQL của bạn khác mặc định (XAMPP: `root`, không mật khẩu).
+
+**Gửi email thật (quên mật khẩu, xác minh email) qua Gmail:**
+1. Dùng một tài khoản Gmail làm hộp thư gửi, bật **Xác minh 2 bước** cho tài khoản đó.
+2. Vào https://myaccount.google.com/apppasswords, tạo **Mật khẩu ứng dụng** (16 ký tự).
+3. Điền vào `server/.env`:
+   ```
+   SMTP_USER=hopthugui@gmail.com
+   SMTP_PASS=xxxx xxxx xxxx xxxx
+   MAIL_FROM="Study Garden <hopthugui@gmail.com>"
+   ```
+4. Khởi động lại server, console hiện `[mail] Sẵn sàng gửi email từ ...` là được. Hiện `Không đăng nhập được SMTP (EAUTH)` là sai mật khẩu ứng dụng.
+
+Để trống `SMTP_USER`/`SMTP_PASS` thì không gửi email: liên kết được in ra console và trang web hiện nút "(Chưa cấu hình email) Mở liên kết..." để thử trên máy.
 
 ### 3. Chạy server
 ```bash
@@ -93,25 +108,33 @@ npm run install:all         # chỉ cần một lần
 npm run dev                 # server :5000 + client :5173, Ctrl+C để dừng cả hai
 ```
 
+**Xưởng Icon (tùy chọn):** icon 3D của vật phẩm và các nút nằm sẵn trong `client/public/icons/`. Muốn xem hoặc sửa thì mở `http://localhost:5173/icon-studio.html` khi client đang chạy. Sửa mô hình trong `client/src/iconStudio/icons.js`, rồi xuất lại cả bộ ảnh bằng `python scripts/export-icons.py` (cần Google Chrome).
+
+## Đang có ở Đợt 3
+- Thú cưng (`/pet`) theo dữ liệu thật: bộ sưu tập bốn bé lông xù 3D mở khóa theo cấp: **Thỏ Cúc Họa Mi** (cấp 1, +10% XP mỗi phiên), **Cún Bông** (cấp 3, tưới cây thêm 1 lần mỗi phiên), **Bé Hamster** (cấp 6, +50% xu mỗi phiên), **Mèo Bông Tuyết** (cấp 9, thú cưng lớn nhanh hơn 50%). Bé đang mang theo ngồi học cùng ở trang Pomodoro và dùng kỹ năng của mình. Đổi tên, độ no giảm dần theo thời gian, tâm trạng theo việc học, cấp theo giờ học, nhận quà mốc cấp. Cho ăn bằng thức ăn trong kho, đeo/tháo phụ kiện (hiện trên mô hình 3D).
+- Khu vườn (`/garden`): cây lưu CSDL, kéo hạt từ túi đồ để gieo (cả khu chính và khu mở rộng đã mở), bấm vào cây để xem tình trạng hoặc nhổ. Mỗi phiên học hoàn thành tưới mọi cây và giúp thú cưng lớn thêm.
+- Cửa hàng (`/shop`): mua thức ăn, phụ kiện, hạt giống bằng xu; kho đồ; lịch sử giao dịch.
+- Quản trị (`/admin`, tài khoản admin): thêm/sửa/xóa vật phẩm và loại vật phẩm, ngừng bán/mở bán.
+
 ## Đang có ở Đợt 2
-- Đăng ký, đăng nhập (JWT), xác minh email, quên/đặt lại/đổi mật khẩu. Chưa có dịch vụ gửi email nên ở môi trường thử, trang tự dẫn tới liên kết xác minh/đặt lại.
+- Đăng ký, đăng nhập (JWT), xác minh email, quên/đặt lại/đổi mật khẩu. Liên kết xác minh và đặt lại mật khẩu được gửi tới Gmail thật (cấu hình SMTP ở bước 2 phần Cài đặt).
 - Hồ sơ và cài đặt Pomodoro (`/profile`): tên, mục tiêu phút mỗi ngày, thời lượng học/nghỉ, tiếng chuông, đổi mật khẩu, lịch sử phần thưởng.
 - Mục tiêu và nhiệm vụ (`/study`): thêm/sửa/xóa, đánh dấu xong; đồng hồ Pomodoro tạo phiên học thật, gắn được vào nhiệm vụ, tải lại trang vẫn giữ phiên đang chạy.
 - XP, xu, cấp độ, chuỗi ngày và phần thưởng tính ở server (xem CLAUDE.md, mục Luật trò chơi hóa).
 
 ## Đang có ở Đợt 1
 - Trang chủ hiển thị trạng thái API/CSDL.
-- Thú cưng (`/pet`): cảnh 3D pastel, đổi cảm xúc để xem trước.
-- Khu vườn (`/garden`): mảnh đất 15×9 ô, vùng mở khóa theo cấp, kéo thả hạt để gieo, nhiều góc camera, 4 khu vực mở rộng bị khóa.
+- Thú cưng (`/pet`): cảnh 3D pastel.
+- Khu vườn (`/garden`): mảnh đất 15×9 ô, vùng mở khóa theo cấp, nhiều góc camera, 4 khu vực mở rộng bị khóa.
 
 
 ## Tài khoản demo
 
 | Email | Mật khẩu | Ghi chú |
 |---|---|---|
-| demo@studygarden.vn | 123456 | Cấp 4, chuỗi 5 ngày, 3 cây trong vườn, 1 mục tiêu |
+| demo@studygarden.vn | 123456 | Cấp 4, chuỗi 5 ngày, 3 cây trong vườn, 1 mục tiêu, có thức ăn/hạt giống/nơ đỏ trong kho, đang mang theo thỏ "Bé Bông" cấp 7 (2 quà mốc chưa nhận), nuôi thêm cún "Cún Con" cấp 2 ở nhà, Hamster cần cấp 6 |
 | sinhvien@studygarden.vn | 123456 | Tài khoản mới, thú cưng còn là trứng |
-| admin@studygarden.vn | 123456 | Quản trị viên (vai trò admin) |
+| admin@studygarden.vn | 123456 | Quản trị viên (vai trò admin), vào tab Quản trị |
 
 ## Lỗi thường gặp
 
@@ -121,10 +144,12 @@ npm run dev                 # server :5000 + client :5173, Ctrl+C để dừng c
 | `ER_BAD_DB_ERROR` | Chưa chạy `database/schema.sql` |
 | `ER_ACCESS_DENIED_ERROR` | Sai `DB_USER` / `DB_PASSWORD` trong `server/.env` |
 | Trang báo "API server chưa chạy" | Chưa `npm run dev` trong thư mục `server` |
+| "Không gửi được email lúc này" / `[mail] ... EAUTH` | Sai `SMTP_USER`/`SMTP_PASS`: phải dùng Mật khẩu ứng dụng, không phải mật khẩu Gmail |
+| Không thấy email đặt lại mật khẩu | Xem mục Thư rác; tài khoản demo dùng đuôi `@studygarden.vn` không có hộp thư thật, hãy thử bằng tài khoản đăng ký bằng Gmail thật |
 
 ## Tiến độ
 
 - [x] **Đợt 1** (19–25/10/2026): khung dự án, CSDL, kết nối MySQL, cảnh 3D thú cưng và khu vườn, thiết kế CDM
 - [x] **Đợt 2** (09–15/11/2026): đăng ký/đăng nhập JWT, phân quyền, hồ sơ, cài đặt Pomodoro; mục tiêu, nhiệm vụ, phiên học; XP/xu/cấp độ/chuỗi ngày, phần thưởng
-- [ ] **Đợt 3** (30/11–06/12/2026): thú cưng và khu vườn 3D theo dữ liệu thật, cửa hàng, vật phẩm, giao dịch mua; kiểm thử lần 1
+- [ ] **Đợt 3** (30/11–06/12/2026): thú cưng và khu vườn 3D theo dữ liệu thật, cửa hàng, vật phẩm, giao dịch mua, quản trị vật phẩm (đã làm, còn kiểm thử giao diện và kiểm thử lần 1 với GVHD)
 - [ ] **Đợt 4** (21–27/12/2026): thống kê; kiểm thử lần 2, hoàn thiện báo cáo

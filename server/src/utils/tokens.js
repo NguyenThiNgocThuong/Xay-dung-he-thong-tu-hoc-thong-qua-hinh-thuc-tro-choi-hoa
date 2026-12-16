@@ -1,3 +1,8 @@
+/**
+ * TẬP TIN: utils/tokens.js – ký và kiểm tra JWT.
+ * VAI TRÒ: ba loại token phân biệt bằng trường `purpose`: access (đăng nhập), verify (xác minh email, 2 ngày),
+ *   reset (đặt lại mật khẩu, 1 giờ, dùng một lần vì gắn đoạn băm mật khẩu hiện tại).
+ */
 import jwt from 'jsonwebtoken';
 import env from '../config/env.js';
 import ApiError from './ApiError.js';

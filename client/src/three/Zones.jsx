@@ -2,11 +2,19 @@ import { useMemo } from 'react';
 import { Html } from '@react-three/drei';
 import Plant from './Plant.jsx';
 import Obstacle from './Obstacles.jsx';
-import { RIM, SPACING, lockedTint, makeRimBlocks } from './layout.js';
+import { RIM, SPACING, lockedTint, makeRimBlocks, rimBushes } from './layout.js';
+import { Flora } from './sceneKit.jsx';
+import { createShrubs, grassGroundTexture } from './flora.js';
+import { IslandBase, StaticBake, WoodBridge, WoodFence } from './islandKit.jsx';
+import { TILE_GEO } from './tiles.js';
+import { PlotField } from './plots.jsx';
 import { ZONES, isZoneUnlocked } from '../data/gardenZones.js';
 
 const GAP = 1.5; // khoảng cách giữa khu chính và khu mở rộng, nối bằng cầu gỗ
-const BRIDGE_WIDTH = 2.2;
+const BRIDGE_WIDTH = 1.7;
+// Cạnh của khu mở rộng quay về phía khu chính (chừa lối vào đầu cầu ở giữa cạnh này)
+const FACING = { left: 'right', right: 'left', front: 'back', back: 'front' };
+export const BRIDGE_GAP_HALF = 1.15; // nửa bề rộng lối chừa trong hàng bụi viền ở đầu cầu
 
 // Kích thước và vị trí tâm của một khu mở rộng, đặt sát khu vườn chính theo hướng zone.side
 export function zoneLayout(zone, mainW, mainD) {
@@ -38,113 +46,114 @@ function PerimeterFence({ w, d }) {
     { cx: -w / 2 + 0.1, cz: 0, len: d - 0.2, alongX: false },
     { cx: w / 2 - 0.1, cz: 0, len: d - 0.2, alongX: false },
   ];
-  return (
-    <group>
-      {edges.map(({ cx, cz, len, alongX }) => {
-        const posts = Math.round(len / SPACING);
-        return (
-          <group key={`${cx}-${cz}`} position={[cx, 0, cz]}>
-            {Array.from({ length: posts + 1 }, (_, i) => {
-              const o = -len / 2 + (i / posts) * len;
-              return (
-                <mesh key={i} castShadow position={alongX ? [o, 0.3, 0] : [0, 0.3, o]}>
-                  <boxGeometry args={[0.13, 0.6, 0.13]} />
-                  <meshStandardMaterial color="#8b5a2b" flatShading />
-                </mesh>
-              );
-            })}
-            {[0.25, 0.45].map((y) => (
-              <mesh key={y} position={[0, y, 0]}>
-                <boxGeometry args={alongX ? [len, 0.07, 0.07] : [0.07, 0.07, len]} />
-                <meshStandardMaterial color="#a8703a" flatShading />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
-    </group>
-  );
+  return <WoodFence edges={edges} />;
 }
 
-// Cầu gỗ nối khu chính với khu mở rộng; khi khóa thì chắn bằng một cổng gỗ
+// Cầu gỗ nối khu chính với khu mở rộng; khi khóa thì chắn bằng một cổng gỗ có xà ngang
 function Bridge({ zone, mainW, mainD, locked }) {
   const horizontal = zone.side === 'left' || zone.side === 'right'; // cầu chạy dọc trục x
   const sign = zone.side === 'left' || zone.side === 'back' ? -1 : 1;
-  const mid = (horizontal ? mainW : mainD) / 2 + GAP / 2;
-  const position = horizontal ? [sign * mid, -0.06, 0] : [0, -0.06, sign * mid];
-  const length = GAP + 0.6;
+  const a = (horizontal ? mainW : mainD) / 2 - 0.35; // gối lên mép hai đảo
+  const b = a + GAP + 0.7;
+  const from = horizontal ? [sign * a, 0] : [0, sign * a];
+  const to = horizontal ? [sign * b, 0] : [0, sign * b];
+  const mid = (a + b) / 2;
+  const gatePos = horizontal ? [sign * mid, 0, 0] : [0, 0, sign * mid];
 
   return (
-    <group position={position}>
-      <mesh receiveShadow>
-        <boxGeometry args={horizontal ? [length, 0.12, BRIDGE_WIDTH] : [BRIDGE_WIDTH, 0.12, length]} />
-        <meshStandardMaterial color="#b98a55" flatShading />
-      </mesh>
+    <group>
+      <WoodBridge from={from} to={to} width={BRIDGE_WIDTH} />
       {locked && (
-        <group position={[0, 0.06, 0]}>
+        <group position={gatePos} rotation={[0, horizontal ? Math.PI / 2 : 0, 0]}>
           {[-1, 1].map((k) => (
-            <mesh key={k} castShadow position={horizontal ? [0, 0.35, k * BRIDGE_WIDTH * 0.5] : [k * BRIDGE_WIDTH * 0.5, 0.35, 0]}>
-              <boxGeometry args={[0.14, 0.7, 0.14]} />
-              <meshStandardMaterial color="#7b4a22" flatShading />
+            <mesh key={k} castShadow position={[k * BRIDGE_WIDTH * 0.5, 0.45, 0]}>
+              <cylinderGeometry args={[0.08, 0.09, 0.9, 8]} />
+              <meshStandardMaterial color="#7b4a22" roughness={0.9} />
             </mesh>
           ))}
-          {[0.25, 0.5].map((y) => (
-            <mesh key={y} position={[0, y, 0]}>
-              <boxGeometry args={horizontal ? [0.08, 0.08, BRIDGE_WIDTH] : [BRIDGE_WIDTH, 0.08, 0.08]} />
-              <meshStandardMaterial color="#c58a4a" flatShading />
+          {/* hai thanh chéo chắn lối như cổng trang trại */}
+          {[-1, 1].map((k) => (
+            <mesh key={k} castShadow position={[0, 0.42, 0]} rotation={[0, 0, k * 0.42]}>
+              <boxGeometry args={[BRIDGE_WIDTH * 1.05, 0.09, 0.07]} />
+              <meshStandardMaterial color="#c58a4a" roughness={0.9} />
             </mesh>
           ))}
+          <mesh castShadow position={[0, 0.78, 0]}>
+            <boxGeometry args={[BRIDGE_WIDTH + 0.2, 0.1, 0.1]} />
+            <meshStandardMaterial color="#a8703a" roughness={0.9} />
+          </mesh>
         </group>
       )}
     </group>
   );
 }
 
-function Zone({ zone, level, mainW, mainD, rimColor, rockColor, wildColor, plants }) {
+function Zone({ zone, level, mainW, mainD, rimColor, rockColor, soilColor, lipColor, lawnTint, plotLook, wildColor, shrub, plants }) {
   const locked = !isZoneUnlocked(zone, level);
   const { w, d, position } = zoneLayout(zone, mainW, mainD);
   const slots = useMemo(() => getZoneSlots(zone), [zone]);
-  const rim = useMemo(() => makeRimBlocks(w, d, zone.level * 10), [w, d, zone.level]);
+  const rim = useMemo(
+    () => makeRimBlocks(w, d, zone.level * 10, [{ side: FACING[zone.side], at: 0, half: BRIDGE_GAP_HALF }]),
+    [w, d, zone.level, zone.side],
+  );
   const top = locked ? lockedTint(zone.top) : zone.top;
+  const zonePlants = plants.filter((p) => p.zone === zone.id);
 
   return (
     <>
-      <Bridge zone={zone} mainW={mainW} mainD={mainD} locked={locked} />
+      <StaticBake deps={[locked]}>
+        <Bridge zone={zone} mainW={mainW} mainD={mainD} locked={locked} />
+      </StaticBake>
       <group position={position}>
-        {[
-          [1, 0.8, -0.65],
-          [0.82, 0.8, -1.4],
-          [0.62, 0.7, -2.1],
-        ].map(([k, h, y]) => (
-          <mesh key={y} position={[0, y, 0]}>
-            <boxGeometry args={[w * k, h, d * k]} />
-            <meshStandardMaterial color={rockColor} flatShading />
-          </mesh>
-        ))}
-        <mesh receiveShadow position={[0, -0.2, 0]}>
-          <boxGeometry args={[w, 0.4, d]} />
-          <meshStandardMaterial color={top} flatShading />
-        </mesh>
+        {/* Phần tĩnh của khu (đất, ô khóa, viền, vật cản, hàng rào) gộp thành vài mesh */}
+        <StaticBake deps={[locked, shrub, rimColor, lipColor, lawnTint, rockColor, wildColor]}>
+        <IslandBase
+          w={w}
+          d={d}
+          top={top}
+          lip={locked ? lockedTint(lipColor) : lipColor}
+          soil={soilColor}
+          rock={rockColor}
+          seed={zone.level}
+          lawn={!locked && shrub ? grassGroundTexture(Math.round(w / 2), Math.round(d / 2)) : null}
+          lawnTint={lawnTint}
+        />
 
-        {slots.map(([x, y]) => {
+        {/* Khu đã mở là thảm cỏ liền; khu còn khóa lát ô tối màu */}
+        {locked && slots.map(([x, y]) => {
           const [px, , pz] = zoneSlotToPosition(zone, x, y);
           const color = (x + y) % 2 ? zone.tile : zone.top;
           return (
-            <mesh key={`${x}-${y}`} receiveShadow position={[px, 0.02, pz]}>
-              <boxGeometry args={[SPACING - 0.08, 0.04, SPACING - 0.08]} />
-              <meshStandardMaterial color={locked ? lockedTint(color) : color} flatShading />
+            <mesh key={`${x}-${y}`} receiveShadow geometry={TILE_GEO} position={[px, 0, pz]}>
+              <meshStandardMaterial color={locked ? lockedTint(color) : color} roughness={0.9} />
             </mesh>
           );
         })}
 
-        {rim.map(({ id, x, z, s, h }) => (
-          <mesh key={id} castShadow position={[x, 0.2, z]} scale={[s, h * s, s]}>
-            <icosahedronGeometry args={[0.7, 0]} />
-            <meshStandardMaterial color={locked ? lockedTint(rimColor) : rimColor} flatShading />
-          </mesh>
-        ))}
+        {shrub ? (
+          // Xuân, thu: bụi cây phủ lá thật; khu còn khóa thì lá ngả xám
+          <Flora
+            deps={[shrub, locked, rim]}
+            create={() =>
+              createShrubs(rimBushes(rim), {
+                palette: locked ? shrub.palette.map(lockedTint) : shrub.palette,
+                core: locked ? lockedTint(shrub.core) : shrub.core,
+                density: locked ? 120 : 200, // khu mở rộng ở xa, còn khóa thì thưa lá hơn cho nhẹ
+                seed: zone.level,
+                flowers: locked ? [] : shrub.flowers ?? [],
+              })
+            }
+          />
+        ) : (
+          rim.map(({ id, x, z, s, h }) => (
+            <mesh key={id} castShadow position={[x, 0.2, z]} scale={[s, h * s, s]}>
+              <icosahedronGeometry args={[0.7, 0]} />
+              <meshStandardMaterial color={locked ? lockedTint(rimColor) : rimColor} flatShading />
+            </mesh>
+          ))
+        )}
 
-        {locked ? (
+        {locked && (
           <>
             {slots
               .filter(([x, y]) => (x + y) % 2 === 0)
@@ -158,6 +167,12 @@ function Zone({ zone, level, mainW, mainD, rimColor, rockColor, wildColor, plant
                 />
               ))}
             <PerimeterFence w={w} d={d} />
+          </>
+        )}
+        </StaticBake>
+
+        {locked ? (
+          <>
             <Html position={[0, 2.6, 0]} center distanceFactor={14} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
               <div className="whitespace-nowrap rounded-2xl border-2 border-white bg-ink-900/85 px-4 py-2 text-center text-sm font-extrabold text-white shadow-lg">
                 🔒 {zone.label}
@@ -166,17 +181,19 @@ function Zone({ zone, level, mainW, mainD, rimColor, rockColor, wildColor, plant
             </Html>
           </>
         ) : (
-          plants
-            .filter((p) => p.zone === zone.id)
-            .map((p) => (
-              <Plant
-                key={p.id}
-                kind={p.kind}
-                stage={p.stage}
-                withered={p.withered}
-                position={zoneSlotToPosition(zone, p.x, p.y)}
-              />
-            ))
+          <>
+            {/* Ô trồng kiểu nông trại: ô cỏ nổi, ô có cây thành luống đất */}
+            <PlotField
+              look={plotLook}
+              cells={slots.map(([x, y]) => {
+                const [px, , pz] = zoneSlotToPosition(zone, x, y);
+                return { key: `${x}-${y}`, x: px, z: pz, plant: zonePlants.find((p) => p.x === x && p.y === y) ?? null };
+              })}
+            />
+            {zonePlants.map((p) => (
+              <Plant key={p.id} kind={p.kind} stage={p.stage} withered={p.withered} position={zoneSlotToPosition(zone, p.x, p.y)} />
+            ))}
+          </>
         )}
       </group>
     </>
@@ -184,7 +201,7 @@ function Zone({ zone, level, mainW, mainD, rimColor, rockColor, wildColor, plant
 }
 
 // Toàn bộ khu mở rộng quanh khu vườn chính. plants có thể chứa cây của các khu (p.zone = id khu).
-export default function Zones({ level, mainW, mainD, rimColor, rockColor, wildColor, plants = [] }) {
+export default function Zones({ level, mainW, mainD, rimColor, rockColor, soilColor, lipColor, lawnTint, plotLook, wildColor, shrub = null, plants = [] }) {
   return (
     <group>
       {ZONES.map((zone) => (
@@ -196,7 +213,12 @@ export default function Zones({ level, mainW, mainD, rimColor, rockColor, wildCo
           mainD={mainD}
           rimColor={rimColor}
           rockColor={rockColor}
+          soilColor={soilColor}
+          lipColor={lipColor}
+          lawnTint={lawnTint}
+          plotLook={plotLook}
           wildColor={wildColor}
+          shrub={shrub}
           plants={plants}
         />
       ))}

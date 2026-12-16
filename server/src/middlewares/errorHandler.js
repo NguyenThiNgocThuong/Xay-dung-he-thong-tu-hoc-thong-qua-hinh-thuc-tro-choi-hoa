@@ -1,3 +1,7 @@
+/**
+ * TẬP TIN: middlewares/errorHandler.js – VAI TRÒ: xử lý lỗi tập trung (middleware cuối cùng trong app.js).
+ * HOẠT ĐỘNG: ApiError -> trả đúng mã HTTP + { message, details }; JSON hỏng -> 400; lỗi khác -> in log, trả 500.
+ */
 import ApiError from '../utils/ApiError.js';
 
 // Express 5 tự chuyển lỗi của hàm async vào đây, không cần try/catch trong controller

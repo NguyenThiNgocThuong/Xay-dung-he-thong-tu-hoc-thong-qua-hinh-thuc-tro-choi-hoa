@@ -1,9 +1,15 @@
+/**
+ * TẬP TIN: api/http.js – VAI TRÒ: client HTTP (axios) dùng chung cho mọi file *.api.js.
+ * HOẠT ĐỘNG: baseURL /api (Vite proxy sang :5000); interceptor request gắn "Bearer <token>" từ localStorage;
+ *   interceptor response gặp 401 thì xóa token và phát sự kiện để AuthContext đăng xuất.
+ *   errorMessage(err) rút thông báo tiếng Việt từ phản hồi lỗi của server để hiển thị.
+ */
 import axios from 'axios';
 
 // Axios dùng chung. Vite proxy chuyển /api sang http://localhost:5000
 const http = axios.create({
   baseURL: '/api',
-  timeout: 10000,
+  timeout: 10000, 
 });
 
 export const TOKEN_KEY = 'token';

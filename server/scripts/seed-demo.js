@@ -1,8 +1,9 @@
-// Tạo tài khoản demo kèm chỉ số, cài đặt Pomodoro, thú cưng, mục tiêu và vài cây trong vườn.
+// Tạo tài khoản demo kèm chỉ số, cài đặt Pomodoro, thú cưng, mục tiêu, vài cây trong vườn và kho đồ (đã mua ở cửa hàng).
 // Chạy: npm run seed:demo  (sau khi đã import database/schema.sql và database/seed.sql)
 // Chạy lại nhiều lần được: tài khoản demo cũ sẽ bị xóa và tạo lại.
 import bcrypt from 'bcryptjs';
 import pool, { withTransaction } from '../src/config/db.js';
+import { petLevel, petStageForLevel } from '../src/utils/rules.js';
 
 const PASSWORD = '123456';
 
@@ -12,11 +13,25 @@ const demoUsers = [
     displayName: 'Bạn Demo',
     role: 'learner',
     stats: { totalXp: 640, coins: 120, currentStreak: 5, longestStreak: 9 },
-    pet: { name: 'Bé Mầm', stage: 'baby', satiety: 70, mood: 'happy', growthPoints: 360 },
+    // Bộ sưu tập: thỏ đang mang theo (cấp 7) và cún đã nhận nuôi (cấp 2) ở nhà
+    pets: [
+      { name: 'Bé Bông', species: 'bunny', carried: true, satiety: 70, growthPoints: 360 },
+      { name: 'Cún Con', species: 'dog', carried: false, satiety: 85, growthPoints: 90 },
+    ],
+    // Tọa độ trong vùng 9x7 đã mở ở cấp 4 (cột 3..11, hàng 1..7), tránh ô sát công trình
     plants: [
-      { seed: 'seed_sunflower', x: 0, y: 0, stage: 'mature', watered: 14 },
-      { seed: 'seed_tulip', x: 1, y: 0, stage: 'young', watered: 7 },
-      { seed: 'seed_cactus', x: 2, y: 1, stage: 'sprout', watered: 3 },
+      { seed: 'seed_sunflower', x: 6, y: 4, stage: 'bloom', watered: 10 },
+      { seed: 'seed_tulip', x: 7, y: 4, stage: 'mature', watered: 7 },
+      { seed: 'seed_cactus', x: 8, y: 5, stage: 'young', watered: 3 },
+    ],
+    // Kho đồ, ghi kèm giao dịch mua tương ứng để có lịch sử
+    purchases: [
+      { item: 'food_apple', quantity: 3 },
+      { item: 'food_cookie', quantity: 1 },
+      { item: 'seed_sunflower', quantity: 2 },
+      { item: 'seed_tulip', quantity: 2 },
+      { item: 'seed_rose', quantity: 1 },
+      { item: 'acc_bow', quantity: 1 },
     ],
     goal: {
       title: 'Ôn tập Cấu trúc dữ liệu',
@@ -29,8 +44,9 @@ const demoUsers = [
     displayName: 'Sinh Viên Mới',
     role: 'learner',
     stats: { totalXp: 0, coins: 50, currentStreak: 0, longestStreak: 0 },
-    pet: { name: 'Trứng Nhỏ', stage: 'egg', satiety: 80, mood: 'normal', growthPoints: 0 },
+    pets: [{ name: 'Trứng Nhỏ', species: 'bunny', carried: true, satiety: 80, growthPoints: 0 }],
     plants: [],
+    purchases: [],
     goal: null,
   },
   {
@@ -38,8 +54,9 @@ const demoUsers = [
     displayName: 'Quản Trị Viên',
     role: 'admin',
     stats: { totalXp: 0, coins: 0, currentStreak: 0, longestStreak: 0 },
-    pet: null,
+    pets: [],
     plants: [],
+    purchases: [],
     goal: null,
   },
 ];
@@ -49,17 +66,14 @@ const today = () => new Date().toLocaleDateString('sv-SE');
 
 async function seed() {
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
-  const [seedItems] = await pool.query(
-    `SELECT i.id, i.model_key FROM items i
-       JOIN item_categories c ON c.id = i.category_id WHERE c.code = 'seed'`,
-  );
-  if (seedItems.length === 0) throw new Error('Bảng items trống - hãy import database/seed.sql trước');
+  const [allItems] = await pool.query('SELECT id, model_key, price FROM items');
+  if (allItems.length === 0) throw new Error('Bảng items trống - hãy import database/seed.sql trước');
+  const itemOf = Object.fromEntries(allItems.map((i) => [i.model_key, i]));
   const [roles] = await pool.query('SELECT id, name FROM roles');
   const roleId = Object.fromEntries(roles.map((r) => [r.name, r.id]));
   // Cấp độ lớn nhất có min_xp <= tổng XP
   const [levels] = await pool.query('SELECT id, min_xp FROM levels ORDER BY min_xp');
   const levelOf = (xp) => levels.filter((l) => l.min_xp <= xp).at(-1).id;
-  const seedId = Object.fromEntries(seedItems.map((i) => [i.model_key, i.id]));
 
   await withTransaction(async (conn) => {
     await conn.query('DELETE FROM users WHERE email IN (?)', [demoUsers.map((u) => u.email)]);
@@ -78,19 +92,30 @@ async function seed() {
 
       await conn.query('INSERT INTO pomodoro_settings (user_id) VALUES (?)', [userId]);
 
-      if (u.pet) {
+      for (const p of u.pets) {
+        const stage = petStageForLevel(petLevel(p.growthPoints).level);
         await conn.query(
-          'INSERT INTO pets (user_id, name, stage, satiety, mood, growth_points) VALUES (?, ?, ?, ?, ?, ?)',
-          [userId, u.pet.name, u.pet.stage, u.pet.satiety, u.pet.mood, u.pet.growthPoints],
+          `INSERT INTO pets (user_id, name, species, is_carried, stage, satiety, growth_points, last_fed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [userId, p.name, p.species, p.carried ? 1 : 0, stage, p.satiety, p.growthPoints, new Date()],
         );
       }
 
       for (const p of u.plants) {
         await conn.query(
-          `INSERT INTO plants (user_id, seed_item_id, slot_x, slot_y, stage, watered_sessions)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [userId, seedId[p.seed], p.x, p.y, p.stage, p.watered],
+          `INSERT INTO plants (user_id, seed_item_id, zone, slot_x, slot_y, stage, watered_sessions, last_watered_at)
+           VALUES (?, ?, 'main', ?, ?, ?, ?, ?)`,
+          [userId, itemOf[p.seed].id, p.x, p.y, p.stage, p.watered, new Date()],
         );
+      }
+
+      for (const p of u.purchases) {
+        const item = itemOf[p.item];
+        await conn.query(
+          'INSERT INTO purchases (user_id, item_id, quantity, unit_price, total_price) VALUES (?, ?, ?, ?, ?)',
+          [userId, item.id, p.quantity, item.price, item.price * p.quantity],
+        );
+        await conn.query('INSERT INTO inventories (user_id, item_id, quantity) VALUES (?, ?, ?)', [userId, item.id, p.quantity]);
       }
 
       if (u.goal) {

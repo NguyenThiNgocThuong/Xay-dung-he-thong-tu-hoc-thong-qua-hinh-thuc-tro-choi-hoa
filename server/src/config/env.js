@@ -1,3 +1,9 @@
+/**
+ * TẬP TIN: config/env.js – đọc cấu hình môi trường từ server/.env.
+ * VAI TRÒ: một nơi duy nhất chứa cổng, URL client, thông tin CSDL, khóa JWT, SMTP; file khác chỉ import `env`.
+ * HOẠT ĐỘNG: process.loadEnvFile() nạp .env vào process.env, thiếu biến nào thì dùng giá trị mặc định cho máy dev (XAMPP).
+ * SỬA KHI: đổi mật khẩu DB, cổng, JWT_SECRET... thì sửa server/.env, không sửa file này.
+ */
 // Đọc biến môi trường từ server/.env (tính năng có sẵn của Node >= 20.12, không cần dotenv)
 try {
   process.loadEnvFile(new URL('../../.env', import.meta.url));
@@ -7,10 +13,23 @@ try {
 
 const isProduction = process.env.NODE_ENV === 'production';
 
+// Gửi email qua SMTP (mặc định Gmail). Thiếu SMTP_USER/SMTP_PASS thì coi như chưa cấu hình email.
+const mail = {
+  host: process.env.SMTP_HOST || 'smtp.gmail.com',
+  port: Number(process.env.SMTP_PORT) || 465,
+  user: process.env.SMTP_USER || '',
+  // Mật khẩu ứng dụng của Gmail (16 ký tự), không phải mật khẩu đăng nhập Gmail; bỏ khoảng trắng khi dán
+  pass: (process.env.SMTP_PASS || '').replace(/\s+/g, ''),
+  from: process.env.MAIL_FROM || '',
+};
+mail.enabled = Boolean(mail.user && mail.pass);
+
 const env = {
   isProduction,
-  // Chưa có dịch vụ gửi email: ngoài môi trường thật, token xác minh/đặt lại mật khẩu được trả về trong phản hồi và in ra console
-  exposeTokens: !isProduction,
+  mail,
+  // Chưa cấu hình email và không phải môi trường thật: trả token xác minh/đặt lại mật khẩu trong phản hồi
+  // và in link ra console để vẫn thử được luồng. Đã cấu hình email thì chỉ gửi qua email.
+  exposeTokens: !isProduction && !mail.enabled,
   port: Number(process.env.PORT) || 5000,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   db: {

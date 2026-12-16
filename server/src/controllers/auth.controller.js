@@ -1,3 +1,9 @@
+/**
+ * TẬP TIN: controllers/auth.controller.js – API tài khoản (/api/auth/*).
+ * VAI TRÒ: đăng ký (tạo user + cài đặt Pomodoro + trứng thỏ), đăng nhập (bcrypt so mật khẩu -> JWT), xác minh email,
+ *   quên/đặt lại/đổi mật khẩu.
+ * HOẠT ĐỘNG: validate body -> truy vấn CSDL -> ký token (utils/tokens.js) -> gửi email nếu cần -> trả JSON.
+ */
 import bcrypt from 'bcryptjs';
 import pool, { withTransaction } from '../config/db.js';
 import env from '../config/env.js';
@@ -5,6 +11,9 @@ import ApiError from '../utils/ApiError.js';
 import { signAccessToken, signResetToken, signVerifyToken, verifyToken } from '../utils/tokens.js';
 import { validate } from '../utils/validate.js';
 import { getProfile } from '../services/user.service.js';
+import { createPet } from '../services/pet.service.js';
+import config from '../config/gamification.config.js';
+import { sendResetPasswordEmail, sendVerificationEmail } from '../services/mail.service.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const rules = {
@@ -13,12 +22,8 @@ const rules = {
   displayName: { type: 'string', label: 'Tên hiển thị', required: true, min: 2, max: 100 },
 };
 
-// Chưa có dịch vụ gửi email: ngoài môi trường thật, trả token để thử luồng và in link ra console
-function exposeToken(name, token) {
-  if (!env.exposeTokens) return {};
-  console.log(`[mail] ${name}: ${env.clientUrl}/${name === 'verificationToken' ? 'verify-email' : 'reset-password'}?token=${token}`);
-  return { [name]: token };
-}
+// Chưa cấu hình SMTP và không phải môi trường thật: trả token trong phản hồi để vẫn thử được luồng
+const exposeToken = (name, token) => (env.exposeTokens ? { [name]: token } : {});
 
 // POST /api/auth/register
 export async function register(req, res) {
@@ -35,14 +40,24 @@ export async function register(req, res) {
       [role.id, email, passwordHash, displayName],
     );
     await conn.query('INSERT INTO pomodoro_settings (user_id) VALUES (?)', [result.insertId]);
-    await conn.query('INSERT INTO pets (user_id) VALUES (?)', [result.insertId]); // mỗi người một thú cưng, bắt đầu là trứng
+    await createPet(conn, result.insertId, config.pet.defaultSpecies, true); // bé đầu tiên trong bộ sưu tập, bắt đầu là trứng
     return result.insertId;
   });
+
+  // Tài khoản đã tạo xong nên gửi email lỗi thì không hủy đăng ký; người dùng gửi lại được ở trang Hồ sơ
+  const verificationToken = signVerifyToken({ id: userId });
+  let emailSent = true;
+  try {
+    await sendVerificationEmail({ email, display_name: displayName }, verificationToken);
+  } catch {
+    emailSent = false;
+  }
 
   res.status(201).json({
     token: signAccessToken({ id: userId }),
     user: await getProfile(userId),
-    ...exposeToken('verificationToken', signVerifyToken({ id: userId })),
+    emailSent: emailSent && env.mail.enabled,
+    ...exposeToken('verificationToken', verificationToken),
   });
 }
 
@@ -74,17 +89,24 @@ export async function verifyEmail(req, res) {
 // POST /api/auth/resend-verification (đã đăng nhập)
 export async function resendVerification(req, res) {
   if (req.user.status !== 'pending') throw new ApiError(409, 'Email đã được xác minh');
-  res.json({ message: 'Đã gửi lại email xác minh', ...exposeToken('verificationToken', signVerifyToken(req.user)) });
+  const [[user]] = await pool.query('SELECT id, email, display_name FROM users WHERE id = ?', [req.user.id]);
+  const token = signVerifyToken(user);
+  await sendVerificationEmail(user, token);
+  res.json({ message: `Đã gửi lại email xác minh tới ${user.email}`, ...exposeToken('verificationToken', token) });
 }
 
 // POST /api/auth/forgot-password - luôn trả cùng một thông báo để không lộ email nào có tài khoản
 export async function forgotPassword(req, res) {
   const { email } = validate(req.body, { email: rules.email });
-  const [rows] = await pool.query('SELECT id, password_hash FROM users WHERE email = ?', [email]);
-  res.json({
-    message: 'Nếu email tồn tại, liên kết đặt lại mật khẩu đã được gửi',
-    ...(rows.length > 0 ? exposeToken('resetToken', signResetToken(rows[0])) : {}),
-  });
+  const [rows] = await pool.query("SELECT id, email, display_name, password_hash, status FROM users WHERE email = ?", [email]);
+  let extra = {};
+  // Tài khoản bị khóa thì không gửi, nhưng vẫn trả cùng thông báo
+  if (rows.length > 0 && rows[0].status !== 'locked') {
+    const token = signResetToken(rows[0]);
+    await sendResetPasswordEmail(rows[0], token);
+    extra = exposeToken('resetToken', token);
+  }
+  res.json({ message: 'Nếu email này đã đăng ký, liên kết đặt lại mật khẩu đã được gửi tới hộp thư. Hãy kiểm tra cả mục Thư rác.', ...extra });
 }
 
 // POST /api/auth/reset-password

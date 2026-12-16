@@ -1,36 +1,58 @@
+/**
+ * TẬP TIN: App.jsx – VAI TRÒ: bảng định tuyến (URL -> trang) của front-end.
+ * HOẠT ĐỘNG: trang công khai (đăng nhập, đăng ký, quên mật khẩu...) đứng ngoài; các trang còn lại nằm trong
+ *   RequireAuth (chưa đăng nhập thì về /login) và Layout (thanh chỉ số + thanh tab). Trang nạp lười bằng React.lazy.
+ * SỬA KHI: thêm trang mới: tạo file trong pages/, khai báo lazy() và thêm <Route> ở đây (và tab trong Layout.jsx).
+ */
+import { lazy, Suspense } from 'react';
 import { Route, Routes } from 'react-router';
 import Layout from './components/Layout.jsx';
-import RequireAuth from './components/RequireAuth.jsx';
-import HomePage from './pages/HomePage.jsx';
-import StudyPage from './pages/StudyPage.jsx';
-import PetPage from './pages/PetPage.jsx';
-import GardenPage from './pages/GardenPage.jsx';
-import ProfilePage from './pages/ProfilePage.jsx';
-import LoginPage from './pages/LoginPage.jsx';
-import RegisterPage from './pages/RegisterPage.jsx';
-import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
-import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
-import VerifyEmailPage from './pages/VerifyEmailPage.jsx';
+import RequireAuth, { LearnerOnly } from './components/RequireAuth.jsx';
+import PageLoading from './components/PageLoading.jsx';
 
-// Các đợt sau thêm: /shop, /stats
+// Mỗi trang là một file JS riêng, chỉ tải khi mở tới: phần 3D nặng (three.js, cây cỏ, thú cưng) chỉ nạp ở
+// trang Thú cưng, Khu vườn, Mục tiêu; đăng nhập, trang chủ, cửa hàng... mở nhanh hơn.
+const HomePage = lazy(() => import('./pages/HomePage.jsx'));
+const StudyPage = lazy(() => import('./pages/StudyPage.jsx'));
+const PetPage = lazy(() => import('./pages/PetPage.jsx'));
+const GardenPage = lazy(() => import('./pages/GardenPage.jsx'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage.jsx'));
+const ShopPage = lazy(() => import('./pages/ShopPage.jsx'));
+const AdminPage = lazy(() => import('./pages/AdminPage.jsx'));
+const CoinsPage = lazy(() => import('./pages/CoinsPage.jsx'));
+const StatsPage = lazy(() => import('./pages/StatsPage.jsx'));
+const LoginPage = lazy(() => import('./pages/LoginPage.jsx'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage.jsx'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage.jsx'));
+const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage.jsx'));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage.jsx'));
+
 export default function App() {
   return (
-    <Routes>
-      <Route path="login" element={<LoginPage />} />
-      <Route path="register" element={<RegisterPage />} />
-      <Route path="forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="reset-password" element={<ResetPasswordPage />} />
-      <Route path="verify-email" element={<VerifyEmailPage />} />
+    <Suspense fallback={<PageLoading />}>
+      <Routes>
+        <Route path="login" element={<LoginPage />} />
+        <Route path="register" element={<RegisterPage />} />
+        <Route path="forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
+        <Route path="verify-email" element={<VerifyEmailPage />} />
 
-      <Route element={<RequireAuth />}>
-        <Route element={<Layout />}>
-          <Route index element={<HomePage />} />
-          <Route path="study" element={<StudyPage />} />
-          <Route path="pet" element={<PetPage />} />
-          <Route path="garden" element={<GardenPage />} />
-          <Route path="profile" element={<ProfilePage />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<Layout />}>
+            <Route element={<LearnerOnly />}>
+              <Route index element={<HomePage />} />
+              <Route path="study" element={<StudyPage />} />
+              <Route path="stats" element={<StatsPage />} />
+              <Route path="pet" element={<PetPage />} />
+              <Route path="garden" element={<GardenPage />} />
+              <Route path="shop" element={<ShopPage />} />
+              <Route path="coins" element={<CoinsPage />} />
+            </Route>
+            <Route path="profile" element={<ProfilePage />} />
+            <Route path="admin" element={<AdminPage />} />
+          </Route>
         </Route>
-      </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

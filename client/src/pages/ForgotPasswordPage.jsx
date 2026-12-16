@@ -37,10 +37,10 @@ export default function ForgotPasswordPage() {
         <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
         <FormError>{error}</FormError>
         <FormNotice>{result?.message}</FormNotice>
-        {/* Chưa có dịch vụ gửi email: ngoài môi trường thật, server trả token để thử luồng đặt lại */}
+        {/* Server chưa cấu hình gửi email (SMTP) thì trả token để vẫn thử được luồng đặt lại */}
         {result?.resetToken && (
           <Link to={`/reset-password?token=${result.resetToken}`} className="block text-sm font-bold text-sky-500">
-            (Môi trường thử) Mở liên kết đặt lại mật khẩu →
+            (Chưa cấu hình email) Mở liên kết đặt lại mật khẩu →
           </Link>
         )}
         <button type="submit" disabled={busy} className="btn btn-green w-full">

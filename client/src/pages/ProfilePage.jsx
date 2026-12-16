@@ -13,6 +13,9 @@ const REWARD_LABEL = {
   streak: 'Chuỗi ngày',
   level_up: 'Lên cấp',
   pet_milestone: 'Mốc thú cưng',
+  harvest: 'Thu hoạch',
+  ad: 'Xem quảng cáo',
+  event: 'Quà sự kiện',
 };
 
 // Biểu mẫu nhỏ có trạng thái lưu/lỗi riêng
@@ -58,16 +61,16 @@ function ProfileForm() {
             Gửi lại liên kết xác minh
           </button>
           {verifyMsg && <p className="text-ink-200">{verifyMsg.message}</p>}
-          {/* Chưa có dịch vụ gửi email: ngoài môi trường thật, server trả token để thử luồng xác minh */}
+          {/* Server chưa cấu hình gửi email (SMTP) thì trả token để vẫn thử được luồng xác minh */}
           {verifyMsg?.verificationToken && (
             <Link to={`/verify-email?token=${verifyMsg.verificationToken}`} className="block text-sky-500">
-              (Môi trường thử) Mở liên kết xác minh →
+              (Chưa cấu hình email) Mở liên kết xác minh →
             </Link>
           )}
         </div>
       )}
       <Field label="Tên hiển thị" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} minLength={2} maxLength={100} required />
-      <Field label="Mục tiêu phút học mỗi ngày" type="number" min="5" max="720" value={form.dailyGoalMinutes} onChange={(e) => setForm({ ...form, dailyGoalMinutes: e.target.value })} required />
+      {user.role !== 'admin' && <Field label="Mục tiêu phút học mỗi ngày" type="number" min="5" max="720" value={form.dailyGoalMinutes} onChange={(e) => setForm({ ...form, dailyGoalMinutes: e.target.value })} required />}
       <FormError>{state.error}</FormError>
       <FormNotice>{state.notice}</FormNotice>
       <button type="submit" disabled={state.busy} className="btn btn-green">
@@ -173,6 +176,7 @@ function RewardHistory() {
 export default function ProfilePage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const isAdmin = user.role === 'admin'; // quản trị viên không học nên ẩn chỉ số, Pomodoro và phần thưởng
 
   return (
     <div className="space-y-6 lg:grid lg:grid-cols-2 lg:items-start lg:gap-8 lg:space-y-0">
@@ -180,8 +184,7 @@ export default function ProfilePage() {
         <div>
           <h1 className="text-3xl font-black">{user.displayName}</h1>
           <p className="mt-1 text-sm font-bold text-ink-400">
-            {user.level.name} · {user.xp} XP · {user.coins} xu · chuỗi {user.streak} ngày
-            {user.role === 'admin' && ' · Quản trị viên'}
+            {isAdmin ? 'Quản trị viên' : `${user.level.name} · ${user.xp} XP · ${user.coins} xu · chuỗi ${user.streak} ngày`}
           </p>
         </div>
         <ProfileForm />
@@ -197,10 +200,12 @@ export default function ProfilePage() {
           Đăng xuất
         </button>
       </div>
-      <div className="space-y-6">
-        <PomodoroSettingsForm />
-        <RewardHistory />
-      </div>
+      {!isAdmin && (
+        <div className="space-y-6">
+          <PomodoroSettingsForm />
+          <RewardHistory />
+        </div>
+      )}
     </div>
   );
 }

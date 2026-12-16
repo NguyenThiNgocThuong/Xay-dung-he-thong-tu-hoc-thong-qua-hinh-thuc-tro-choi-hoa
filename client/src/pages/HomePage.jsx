@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { useAuth, useStats } from '../context/AuthContext.jsx';
-import { SAMPLE_PET } from '../data/sampleData.js';
+import { getPet } from '../api/pet.api.js';
+import { getDays } from '../api/stats.api.js';
 
 // Trang chủ vừa khít một màn hình, không cuộn: chỉ giữ phần cần nhìn ngay (tiến độ hôm nay, lịch tháng).
-// Chỉ số lấy từ API (người dùng đăng nhập); thú cưng vẫn là dữ liệu mẫu cho tới Đợt 3.
+// Chỉ số và tên thú cưng lấy từ API của người dùng đăng nhập.
 
 const CARD = 'rounded-3xl border-2 border-paper-line bg-plum shadow-[0_4px_0_var(--color-paper-line)]';
 
@@ -112,16 +113,26 @@ const MONTHS = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Th�
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
-// Lịch tháng: ngày đã học là chuỗi ngày liên tiếp kết thúc hôm nay (suy ra từ chuỗi ngày hiện tại)
+const isoDate = (d) => d.toLocaleDateString('sv-SE');
+
+// Lịch tháng: ngày đã học lấy từ phiên học thật của tháng đang xem (GET /api/stats/days)
 function Calendar() {
   const s = useStats();
   const today = new Date();
   const [view, setView] = useState({ y: today.getFullYear(), m: today.getMonth() });
+  const [studied, setStudied] = useState(() => new Set());
 
-  const studied = new Set();
-  for (let i = 0; i < s.streak; i += 1) {
-    studied.add(dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i)));
-  }
+  useEffect(() => {
+    let alive = true;
+    const from = isoDate(new Date(view.y, view.m, 1));
+    const to = isoDate(new Date(view.y, view.m + 1, 0));
+    getDays(from, to)
+      .then(({ days }) => alive && setStudied(new Set(days.filter((d) => d.minutes > 0).map((d) => dayKey(new Date(`${d.date}T00:00:00`))))))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [view.y, view.m, s.dailyMinutes]); // học xong phiên hôm nay thì tô lại
 
   const offset = (new Date(view.y, view.m, 1).getDay() + 6) % 7; // tuần bắt đầu từ thứ Hai
   const total = new Date(view.y, view.m + 1, 0).getDate();
@@ -164,13 +175,19 @@ function Calendar() {
         })}
       </div>
       <p className="flex items-center justify-center gap-2 text-[11px] font-bold text-fg/60 lg:text-sm">
-        <span className="h-3 w-3 rounded-full bg-cobalt" /> Đã học · 🔥 {s.streak} ngày liên tiếp
+        <span className="h-3 w-3 rounded-full bg-cobalt" /> Đã học · 🔥 {s.streak} ngày liên tiếp ·{' '}
+        <Link to="/stats" className="text-cobalt">Xem thống kê →</Link>
       </p>
     </div>
   );
 }
 
 export default function HomePage() {
+  const [petName, setPetName] = useState('');
+  useEffect(() => {
+    getPet().then((p) => setPetName(p.name)).catch(() => {});
+  }, []);
+
   return (
     // 5.5rem = chiều cao thanh tab dưới. Xếp từ trên xuống với khoảng cách cố định, không dàn đều theo chiều cao màn hình; chỉ cuộn khi màn hình quá thấp
     <div className="flex h-[calc(100dvh-5.5rem)] flex-col gap-4 overflow-y-auto px-4 pb-4 pt-4 sm:gap-5 sm:pt-6 md:px-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr_auto] lg:gap-6">
@@ -184,7 +201,9 @@ export default function HomePage() {
       <div className="flex flex-col gap-4 sm:gap-5 lg:gap-6">
         <Calendar />
       </div>
-      <p className="lg:col-span-2 text-center text-[11px] text-fg/50 lg:text-sm">{SAMPLE_PET.name} đang chờ bạn ghé thăm 🐣</p>
+      <Link to="/pet" className="lg:col-span-2 text-center text-[11px] text-fg/50 lg:text-sm">
+        {petName || 'Thú cưng'} đang chờ bạn ghé thăm 🐣
+      </Link>
     </div>
   );
 }

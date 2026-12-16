@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xưởng Icon</title>
+<style>
+/* Công cụ dev (chạy cùng Vite: http://localhost:5173/icon-studio.html): chọn món, xoay xem 3D, tải WebP 128/256 đúng góc chụp chuẩn.
+   Ảnh dùng trong hệ thống nằm ở public/icons/<khóa>@<cỡ>.webp */
+:root{color-scheme:dark;--bg:#141c21;--card:#1f2a31;--line:#2f3d47;--ink:#eef4f6;--muted:#8fa3ad;--green:#5ccf1e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
+aside{border-right:1px solid var(--line);padding:16px;overflow:auto;max-height:100vh}
+h1{font-size:20px;margin:0 0 4px}aside p{color:var(--muted);font-size:13px;margin:0 0 12px}
+.list{display:grid;gap:4px}
+.list button{display:flex;align-items:center;gap:10px;text-align:left;font:inherit;color:var(--ink);background:none;border:1px solid transparent;border-radius:10px;padding:6px 8px;cursor:pointer}
+.list button[aria-current=true]{background:var(--card);border-color:var(--line)}
+.list img{width:36px;height:36px}
+main{display:grid;grid-template-rows:minmax(0,1fr) auto;max-height:100vh}
+#view{width:100%;height:100%;display:block;background:radial-gradient(circle at 50% 40%,#25323b,#141c21)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
+.tools button{font:inherit;font-weight:700;color:#10230a;background:var(--green);border:0;border-radius:10px;padding:10px 14px;cursor:pointer}
+.tools button.alt{background:#2a3640;color:var(--ink)}
+.tools span{color:var(--muted);font-size:13px}
+#out{display:none}
+@media (max-width:700px){body{grid-template-columns:1fr}aside{max-height:none;border-right:0;border-bottom:1px solid var(--line)}.list{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}main{height:70vh}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Xưởng Icon</h1>
+  <p>Thêm món mới: viết thêm một hàm vào <code>ICONS</code> trong <code>src/iconStudio/icons.js</code> (tên khóa = model_key), trang tự tải lại. Tải ảnh rồi chép vào <code>public/icons/</code>.</p>
+  <div class="list" id="list"></div>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div class="tools">
+    <button id="dl256" type="button">Tải 256px</button>
+    <button id="dl128" type="button">Tải 128px</button>
+    <button id="dlall" class="alt" type="button">Tải cả bộ (2 cỡ)</button>
+    <button id="reset" class="alt" type="button">Về góc chuẩn</button>
+    <span id="msg">Kéo để xoay xem. Ảnh tải về luôn chụp ở góc chuẩn của bộ icon.</span>
+  </div>
+</main>
+<textarea id="out"></textarea>
+<script type="module" src="/src/iconStudio/main.js"></script>
+</body>
+</html>

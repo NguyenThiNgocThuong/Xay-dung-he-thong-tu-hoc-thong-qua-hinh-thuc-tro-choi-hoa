@@ -224,3 +224,17 @@
 .studio-input::placeholder {
   color: var(--studio-dim);
 }
+
+/* Hàng cuộn ngang không hiện thanh cuộn (khay đồ, khay trò chơi ở trang Thú cưng) */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Thanh thời gian của thông báo phần thưởng (trang Mục tiêu) co dần về 0 */
+@keyframes reward-timer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}

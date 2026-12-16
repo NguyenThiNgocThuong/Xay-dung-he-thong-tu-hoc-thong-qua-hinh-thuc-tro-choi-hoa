@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Xưởng Icon cảnh</title>
+<style>
+/* Công cụ dev: chụp icon cho vật phẩm dựng bằng component R3F (công trình sân, phong cảnh) bằng cùng ánh sáng/góc chụp của Xưởng Icon.
+   ?export=1: ghi JSON { "<khóa>@<cỡ>": dataURL } vào #out cho scripts/export-icons.py */
+body{margin:0;background:#141c21;color:#eef4f6;font:14px system-ui,sans-serif}
+#stage{position:fixed;left:0;top:0;width:512px;height:512px;opacity:0;pointer-events:none}
+#grid{display:flex;flex-wrap:wrap;gap:12px;padding:16px}
+#grid figure{margin:0;text-align:center}
+#grid img{width:160px;height:160px;background:radial-gradient(circle at 50% 40%,#25323b,#141c21);border-radius:16px}
+#out{display:none}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="grid"></div>
+<textarea id="out"></textarea>
+<script type="module" src="/src/iconStudio/scenes.jsx"></script>
+</body>
+</html>

@@ -1,3 +1,9 @@
+/**
+ * TẬP TIN: utils/validate.js – VAI TRÒ: kiểm tra dữ liệu đầu vào của request.
+ * HOẠT ĐỘNG: validate(body, rules) duyệt từng trường theo kiểu (string, int, bool, intList, date, enum), cắt khoảng
+ *   trắng, kiểm tra min/max/pattern; có lỗi thì ném ApiError 400 với details = { tênTrường: lý do }; hợp lệ thì trả
+ *   object chỉ gồm các trường đã khai báo (trường lạ bị bỏ). parseId kiểm tra :id trên URL.
+ */
 import ApiError from './ApiError.js';
 
 // Kiểm tra dữ liệu đầu vào, lỗi gom lại thành 400 kèm chi tiết từng trường
@@ -32,6 +38,14 @@ export function validate(body, rules) {
       else if (rule.max !== undefined && value > rule.max) errors[name] = `${rule.label} tối đa ${rule.max}`;
     } else if (rule.type === 'bool') {
       if (typeof value !== 'boolean') errors[name] = `${rule.label} phải là đúng/sai`;
+    } else if (rule.type === 'intList') {
+      // danh sách id số nguyên dương, bỏ trùng; rule.max = số phần tử tối đa
+      if (!Array.isArray(value) || value.length === 0 || !value.every((v) => Number.isInteger(v) && v > 0)) {
+        errors[name] = `${rule.label} phải là danh sách mã hợp lệ`;
+      } else {
+        value = [...new Set(value)];
+        if (rule.max && value.length > rule.max) errors[name] = `${rule.label} tối đa ${rule.max} mục`;
+      }
     } else if (rule.type === 'date') {
       if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) {
         errors[name] = `${rule.label} phải có dạng YYYY-MM-DD`;

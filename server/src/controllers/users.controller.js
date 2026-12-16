@@ -1,7 +1,12 @@
-import pool from '../config/db.js';
+/**
+ * TẬP TIN: controllers/users.controller.js – API hồ sơ (/api/users/me...).
+ * VAI TRÒ: xem/sửa hồ sơ, xem/sửa cài đặt Pomodoro, lịch sử phần thưởng, tua ngày cho tài khoản demo.
+ */
+import pool, { withTransaction } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { validate } from '../utils/validate.js';
-import { getProfile, toSettings } from '../services/user.service.js';
+import { getProfile, skipDemoDay, toSettings } from '../services/user.service.js';
+import { timeScaleFor } from '../utils/rules.js';
 
 // GET /api/users/me
 export async function getMe(req, res) {
@@ -79,4 +84,11 @@ export async function getRewards(req, res) {
       createdAt: r.created_at,
     })),
   });
+}
+
+// POST /api/users/me/demo/skip-day - tài khoản demo thời gian ảo: tua nhanh 1 ngày (người dùng thật bị từ chối)
+export async function demoSkipDay(req, res) {
+  if (timeScaleFor(req.user.email) === 1) throw new ApiError(403, 'Chỉ tài khoản demo mới tua thời gian được');
+  await withTransaction((conn) => skipDemoDay(conn, req.user.id));
+  res.json({ user: await getProfile(req.user.id) });
 }
