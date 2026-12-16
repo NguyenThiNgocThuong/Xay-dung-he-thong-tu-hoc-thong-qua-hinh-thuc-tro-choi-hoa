@@ -1,27 +1,226 @@
 @import "tailwindcss";
 
-/* Bảng màu và font dùng chung, gọi qua class Tailwind: bg-leaf-500, text-soil-900, font-sans... */
+/* Giao diện tối, nút "nổi khối" kiểu ứng dụng học gamification.
+   Gọi qua class Tailwind: bg-ink-900, text-grass-500, border-ink-700... */
 @theme {
-  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Nunito", "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
 
-  --color-leaf-50: #f3f9ee;
-  --color-leaf-100: #e3f1d8;
-  --color-leaf-200: #c6e3b1;
-  --color-leaf-500: #5fa04e;
-  --color-leaf-600: #4a8a3c;
-  --color-leaf-700: #3f7d3a;
-  --color-leaf-900: #24451f;
+  /* Nền và viền */
+  --color-ink-950: #0e171b;
+  --color-ink-900: #131f24;
+  --color-ink-800: #1b2a31;
+  --color-ink-700: #2b3d46;
+  --color-ink-600: #3c525d;
+  --color-ink-400: #7d8f98;
+  --color-ink-200: #afbcc3;
 
-  --color-soil-50: #faf6f0;
-  --color-soil-100: #f2e9dc;
-  --color-soil-500: #a07a52;
-  --color-soil-700: #6e5236;
-  --color-soil-900: #3a2c1e;
+  /* Màu nhấn */
+  --color-grass-500: #58cc02;
+  --color-grass-600: #58a700;
+  --color-sky-500: #1cb0f6;
+  --color-sky-600: #1899d6;
+  --color-grape-500: #ce82ff;
+  --color-grape-600: #a560d8;
+  --color-gold-500: #ffc800;
+  --color-gold-600: #d9a800;
+  --color-flame-500: #ff9600;
+  --color-berry-500: #ff4b4b;
+  --color-berry-600: #d33131;
 
-  --color-sun-400: #f6c453;
-  --color-berry-500: #e0645c;
+  /* Trang chủ nền tím đen, thẻ tím than viền mảnh */
+  --color-paper: #0f0818;
+  --color-paper-line: #2f1d4a;
+  --color-plum: #1b1029;
+  --color-navy: #10162f;
+  --color-cobalt: #7c3aed;
+  --color-sun: #ffd300;
+  --color-lime-soft: #f0ffb2;
+
+  /* Màu chữ chính và hai màu cố định không đổi theo chế độ sáng/tối */
+  --color-fg: #ffffff;
+  --color-hero: #1b1029; /* nền thẻ hero luôn tối để chữ trắng đọc được */
+  --color-onsun: #1b1029; /* chữ trên nền vàng */
 }
 
-body {
-  @apply bg-soil-50 font-sans text-soil-900 antialiased;
+/* Chế độ sáng: ghi đè các token nền/viền/chữ, mọi class đang dùng tự đổi theo */
+:root { color-scheme: dark; }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-ink-950: #ebe6f8;
+  --color-ink-900: #f6f3fc;
+  --color-ink-800: #ffffff;
+  --color-ink-700: #ddd5f0;
+  --color-ink-600: #c3b8e0;
+  --color-ink-400: #6e6690;
+  --color-ink-200: #4d4670;
+  --color-paper: #f6f3fc;
+  --color-paper-line: #ddd5f0;
+  --color-plum: #ffffff;
+  --color-fg: #1d1535;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-ink-900);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer components {
+  .card {
+    background-color: var(--color-ink-800);
+    border: 2px solid var(--color-ink-700);
+    border-radius: 1rem;
+  }
+
+  /* Nút nổi khối: bóng dưới là "độ dày", nhấn xuống thì phẳng lại */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 1rem;
+    padding: 0.75rem 1.25rem;
+    font-size: 0.875rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    transition: transform 0.05s;
+  }
+  .btn:active {
+    transform: translateY(4px);
+    box-shadow: none;
+  }
+  .btn-green {
+    background-color: var(--color-grass-500);
+    color: #fff;
+    box-shadow: 0 4px 0 var(--color-grass-600);
+  }
+  .btn-blue {
+    background-color: var(--color-sky-500);
+    color: #fff;
+    box-shadow: 0 4px 0 var(--color-sky-600);
+  }
+  .btn-ghost {
+    background-color: transparent;
+    color: var(--color-sky-500);
+    border: 2px solid var(--color-ink-700);
+    box-shadow: 0 4px 0 var(--color-ink-700);
+  }
+  .btn-ghost.is-active {
+    background-color: rgb(28 176 246 / 0.12);
+    border-color: var(--color-sky-500);
+    box-shadow: 0 4px 0 var(--color-sky-600);
+  }
+}
+
+/* Phòng học đêm mưa (PomodoroTimer): màu riêng của cảnh, không dùng chung với giao diện app */
+.studio {
+  --studio-night: #0b0d18;
+  --studio-glass: rgb(16 18 34 / 0.62);
+  --studio-line: rgb(255 214 170 / 0.14);
+  --studio-ink: #f3e9dc;
+  --studio-dim: #b7aa9c;
+  --studio-lantern: #ffab6b;
+  --studio-rain: #8fb3ff;
+  background: var(--studio-night);
+  color: var(--studio-ink);
+}
+.studio-panel {
+  background: var(--studio-glass);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid var(--studio-line);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.45);
+  transition: opacity 0.35s, transform 0.35s;
+}
+.studio-panel.is-hidden {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+}
+.studio-time {
+  font-family: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 28px rgb(255 171 107 / 0.25);
+}
+.studio-time em {
+  font-style: italic;
+  color: var(--studio-lantern);
+}
+.studio-btn {
+  border: 1px solid var(--studio-line);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--studio-ink);
+  font-weight: 700;
+  font-size: 13.5px;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+/* Nút ẩn hiện danh sách: viên thuốc kính mờ, mũi tên trắng mảnh */
+.studio-expand {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 64px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  background: rgb(255 255 255 / 0.12);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  transition: background 0.2s, transform 0.2s;
+}
+.studio-expand:hover {
+  background: rgb(255 255 255 / 0.28);
+  transform: translateY(-50%) scale(1.06);
+}
+.studio-btn.is-primary {
+  flex: 1;
+  background: var(--studio-lantern);
+  color: #2a1406;
+  border-color: transparent;
+}
+.studio-btn:hover {
+  filter: brightness(1.1);
+}
+.studio-chip {
+  border: 1px solid var(--studio-line);
+  color: var(--studio-dim);
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 5px 10px;
+}
+.studio-chip[aria-pressed='true'] {
+  color: var(--studio-rain);
+  border-color: rgb(143 179 255 / 0.45);
+  background: rgb(143 179 255 / 0.1);
+}
+.studio-mode {
+  flex: 1;
+  color: var(--studio-dim);
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 7px 4px;
+  border-radius: 999px;
+}
+.studio-mode[aria-pressed='true'] {
+  background: rgb(255 171 107 / 0.16);
+  color: var(--studio-lantern);
+}
+.studio-input {
+  background: rgb(0 0 0 / 0.22);
+  border: 1px solid var(--studio-line);
+  color: var(--studio-ink);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 14px;
+  width: 100%;
+}
+.studio-input::placeholder {
+  color: var(--studio-dim);
 }

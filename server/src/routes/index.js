@@ -2,7 +2,7 @@ import { Router } from 'express';
 import healthRoutes from './health.routes.js';
 
 // Gom tất cả route của API. Các đợt sau thêm: auth, users, goals, tasks, sessions,
-// gamification, pet, garden, shop, stats, leaderboard.
+// gamification, pet, garden, shop, stats.
 const router = Router();
 
 // GET /api - thông tin chung và danh sách endpoint hiện có

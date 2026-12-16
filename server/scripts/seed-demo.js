@@ -1,4 +1,4 @@
-// Tạo tài khoản demo kèm chỉ số, thú cưng, mục tiêu và vài cây trong vườn.
+// Tạo tài khoản demo kèm chỉ số, cài đặt Pomodoro, thú cưng, mục tiêu và vài cây trong vườn.
 // Chạy: npm run seed:demo  (sau khi đã import database/schema.sql và database/seed.sql)
 // Chạy lại nhiều lần được: tài khoản demo cũ sẽ bị xóa và tạo lại.
 import bcrypt from 'bcryptjs';
@@ -10,8 +10,9 @@ const demoUsers = [
   {
     email: 'demo@studygarden.vn',
     displayName: 'Bạn Demo',
-    stats: { totalXp: 640, level: 4, coins: 120, currentStreak: 5, longestStreak: 9, totalMinutes: 640 },
-    pet: { name: 'Bé Mầm', stage: 'baby', satiety: 70, mood: 'happy' },
+    role: 'learner',
+    stats: { totalXp: 640, coins: 120, currentStreak: 5, longestStreak: 9 },
+    pet: { name: 'Bé Mầm', stage: 'baby', satiety: 70, mood: 'happy', growthPoints: 360 },
     plants: [
       { seed: 'seed_sunflower', x: 0, y: 0, stage: 'mature', watered: 14 },
       { seed: 'seed_tulip', x: 1, y: 0, stage: 'young', watered: 7 },
@@ -26,8 +27,18 @@ const demoUsers = [
   {
     email: 'sinhvien@studygarden.vn',
     displayName: 'Sinh Viên Mới',
-    stats: { totalXp: 0, level: 1, coins: 50, currentStreak: 0, longestStreak: 0, totalMinutes: 0 },
-    pet: { name: 'Trứng Nhỏ', stage: 'egg', satiety: 80, mood: 'normal' },
+    role: 'learner',
+    stats: { totalXp: 0, coins: 50, currentStreak: 0, longestStreak: 0 },
+    pet: { name: 'Trứng Nhỏ', stage: 'egg', satiety: 80, mood: 'normal', growthPoints: 0 },
+    plants: [],
+    goal: null,
+  },
+  {
+    email: 'admin@studygarden.vn',
+    displayName: 'Quản Trị Viên',
+    role: 'admin',
+    stats: { totalXp: 0, coins: 0, currentStreak: 0, longestStreak: 0 },
+    pet: null,
     plants: [],
     goal: null,
   },
@@ -38,33 +49,41 @@ const today = () => new Date().toLocaleDateString('sv-SE');
 
 async function seed() {
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
-  const [seedItems] = await pool.query("SELECT id, model_key FROM items WHERE type = 'seed'");
+  const [seedItems] = await pool.query(
+    `SELECT i.id, i.model_key FROM items i
+       JOIN item_categories c ON c.id = i.category_id WHERE c.code = 'seed'`,
+  );
   if (seedItems.length === 0) throw new Error('Bảng items trống - hãy import database/seed.sql trước');
+  const [roles] = await pool.query('SELECT id, name FROM roles');
+  const roleId = Object.fromEntries(roles.map((r) => [r.name, r.id]));
+  // Cấp độ lớn nhất có min_xp <= tổng XP
+  const [levels] = await pool.query('SELECT id, min_xp FROM levels ORDER BY min_xp');
+  const levelOf = (xp) => levels.filter((l) => l.min_xp <= xp).at(-1).id;
   const seedId = Object.fromEntries(seedItems.map((i) => [i.model_key, i.id]));
 
   await withTransaction(async (conn) => {
     await conn.query('DELETE FROM users WHERE email IN (?)', [demoUsers.map((u) => u.email)]);
 
     for (const u of demoUsers) {
+      const s = u.stats;
       const [userResult] = await conn.query(
-        'INSERT INTO users (email, password_hash, display_name) VALUES (?, ?, ?)',
-        [u.email, passwordHash, u.displayName],
+        `INSERT INTO users
+           (role_id, level_id, email, password_hash, display_name, total_xp, coins,
+            current_streak, longest_streak, last_study_date, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+        [roleId[u.role], levelOf(s.totalXp), u.email, passwordHash, u.displayName, s.totalXp, s.coins,
+          s.currentStreak, s.longestStreak, s.currentStreak > 0 ? today() : null],
       );
       const userId = userResult.insertId;
-      const s = u.stats;
 
-      await conn.query(
-        `INSERT INTO user_stats
-           (user_id, total_xp, level, coins, current_streak, longest_streak, last_study_date, total_minutes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [userId, s.totalXp, s.level, s.coins, s.currentStreak, s.longestStreak,
-          s.currentStreak > 0 ? today() : null, s.totalMinutes],
-      );
+      await conn.query('INSERT INTO pomodoro_settings (user_id) VALUES (?)', [userId]);
 
-      await conn.query(
-        'INSERT INTO pets (user_id, name, stage, satiety, mood) VALUES (?, ?, ?, ?, ?)',
-        [userId, u.pet.name, u.pet.stage, u.pet.satiety, u.pet.mood],
-      );
+      if (u.pet) {
+        await conn.query(
+          'INSERT INTO pets (user_id, name, stage, satiety, mood, growth_points) VALUES (?, ?, ?, ?, ?, ?)',
+          [userId, u.pet.name, u.pet.stage, u.pet.satiety, u.pet.mood, u.pet.growthPoints],
+        );
+      }
 
       for (const p of u.plants) {
         await conn.query(
