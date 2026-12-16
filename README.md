@@ -93,11 +93,17 @@ npm run install:all         # chỉ cần một lần
 npm run dev                 # server :5000 + client :5173, Ctrl+C để dừng cả hai
 ```
 
+## Đang có ở Đợt 2
+- Đăng ký, đăng nhập (JWT), xác minh email, quên/đặt lại/đổi mật khẩu. Chưa có dịch vụ gửi email nên ở môi trường thử, trang tự dẫn tới liên kết xác minh/đặt lại.
+- Hồ sơ và cài đặt Pomodoro (`/profile`): tên, mục tiêu phút mỗi ngày, thời lượng học/nghỉ, tiếng chuông, đổi mật khẩu, lịch sử phần thưởng.
+- Mục tiêu và nhiệm vụ (`/study`): thêm/sửa/xóa, đánh dấu xong; đồng hồ Pomodoro tạo phiên học thật, gắn được vào nhiệm vụ, tải lại trang vẫn giữ phiên đang chạy.
+- XP, xu, cấp độ, chuỗi ngày và phần thưởng tính ở server (xem CLAUDE.md, mục Luật trò chơi hóa).
+
 ## Đang có ở Đợt 1
 - Trang chủ hiển thị trạng thái API/CSDL.
 - Thú cưng (`/pet`): cảnh 3D pastel, đổi cảm xúc để xem trước.
 - Khu vườn (`/garden`): mảnh đất 15×9 ô, vùng mở khóa theo cấp, kéo thả hạt để gieo, nhiều góc camera, 4 khu vực mở rộng bị khóa.
-- Mục tiêu (`/study`) và đồng hồ Pomodoro với dữ liệu mẫu, lưu tạm trong trình duyệt. Đợt 2 chuyển sang dữ liệu thật qua API.
+
 
 ## Tài khoản demo
 
@@ -119,6 +125,6 @@ npm run dev                 # server :5000 + client :5173, Ctrl+C để dừng c
 ## Tiến độ
 
 - [x] **Đợt 1** (19–25/10/2026): khung dự án, CSDL, kết nối MySQL, cảnh 3D thú cưng và khu vườn, thiết kế CDM
-- [ ] **Đợt 2** (09–15/11/2026): đăng ký/đăng nhập JWT, phân quyền, hồ sơ, cài đặt Pomodoro; mục tiêu, nhiệm vụ, phiên học; XP/xu/cấp độ/chuỗi ngày, phần thưởng
+- [x] **Đợt 2** (09–15/11/2026): đăng ký/đăng nhập JWT, phân quyền, hồ sơ, cài đặt Pomodoro; mục tiêu, nhiệm vụ, phiên học; XP/xu/cấp độ/chuỗi ngày, phần thưởng
 - [ ] **Đợt 3** (30/11–06/12/2026): thú cưng và khu vườn 3D theo dữ liệu thật, cửa hàng, vật phẩm, giao dịch mua; kiểm thử lần 1
 - [ ] **Đợt 4** (21–27/12/2026): thống kê; kiểm thử lần 2, hoàn thiện báo cáo

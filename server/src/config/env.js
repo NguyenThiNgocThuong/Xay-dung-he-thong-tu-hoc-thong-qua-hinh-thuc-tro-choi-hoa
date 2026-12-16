@@ -5,7 +5,12 @@ try {
   console.warn('[env] Không tìm thấy server/.env, dùng giá trị mặc định. Hãy copy .env.example thành .env');
 }
 
+const isProduction = process.env.NODE_ENV === 'production';
+
 const env = {
+  isProduction,
+  // Chưa có dịch vụ gửi email: ngoài môi trường thật, token xác minh/đặt lại mật khẩu được trả về trong phản hồi và in ra console
+  exposeTokens: !isProduction,
   port: Number(process.env.PORT) || 5000,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   db: {

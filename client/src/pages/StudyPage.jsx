@@ -5,36 +5,44 @@ import { isGoalDone, useGoals } from '../data/useGoals.js';
 const INPUT = 'w-full rounded-xl border-2 border-ink-700 bg-ink-900 px-3 py-2 text-sm font-bold outline-none focus:border-sky-500';
 const MINI = 'rounded-lg border-2 border-ink-700 px-2 py-1 text-xs font-extrabold text-ink-200 transition active:translate-y-0.5';
 
-function GoalCard({ goal, onChange, onDelete }) {
+// Thông báo XP/xu vừa nhận, kể cả khi lên cấp
+function RewardBanner({ reward, onClose }) {
+  if (!reward) return null;
+  return (
+    <div role="status" className="card flex items-center justify-between gap-3 border-gold-500 p-4 text-sm font-extrabold">
+      <span>
+        🎉 Nhận được
+        {reward.xp > 0 && <span className="text-sky-500"> +{reward.xp} XP</span>}
+        {reward.coins > 0 && <span className="text-gold-500"> +{reward.coins} xu</span>}
+        {reward.levelUps?.map((l) => (
+          <span key={l.id} className="text-grass-500"> · Lên {l.name}!</span>
+        ))}
+      </span>
+      <button type="button" className={MINI} onClick={onClose} aria-label="Đóng thông báo">
+        ✕
+      </button>
+    </div>
+  );
+}
+
+function GoalCard({ goal, actions }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({
-    title: goal.title,
-    deadline: goal.deadline,
-  });
+  const [draft, setDraft] = useState({ title: goal.title, deadline: goal.deadline || '' });
   const [task, setTask] = useState({ title: '', pomodoros: 2 });
-  const done = goal.tasks.filter((t) => t.done).length;
+  const done = goal.tasks.filter((t) => t.status === 'done').length;
   const goalDone = isGoalDone(goal);
   const percent = goalDone ? 100 : goal.tasks.length ? Math.round((done / goal.tasks.length) * 100) : 0;
 
-  const setTasks = (tasks) => onChange({ ...goal, tasks });
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!draft.title.trim()) return;
-    onChange({ ...goal, title: draft.title.trim(), deadline: draft.deadline });
-    setEditing(false);
+    const res = await actions.editGoal(goal.id, { title: draft.title.trim(), deadline: draft.deadline || null });
+    if (res) setEditing(false);
   };
-  const addTask = (e) => {
+  const addTask = async (e) => {
     e.preventDefault();
     if (!task.title.trim()) return;
-    setTasks([
-      ...goal.tasks,
-      {
-        id: Date.now(),
-        title: task.title.trim(),
-        pomodoros: Number(task.pomodoros) || 1,
-        done: false,
-      },
-    ]);
-    setTask({ title: '', pomodoros: 2 });
+    const res = await actions.addTask(goal.id, { title: task.title.trim(), estimatedPomodoros: Number(task.pomodoros) || 1 });
+    if (res) setTask({ title: '', pomodoros: 2 });
   };
 
   return (
@@ -45,6 +53,7 @@ function GoalCard({ goal, onChange, onDelete }) {
             className={INPUT}
             value={draft.title}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+            maxLength={200}
             aria-label="Tên mục tiêu"
           />
           <input
@@ -75,7 +84,7 @@ function GoalCard({ goal, onChange, onDelete }) {
               type="button"
               className={`${MINI} ${goalDone ? 'text-grass-500' : ''}`}
               aria-pressed={goalDone}
-              onClick={() => onChange({ ...goal, done: !goalDone })}
+              onClick={() => actions.editGoal(goal.id, { status: goalDone ? 'active' : 'completed' })}
             >
               {goalDone ? '✓ Xong' : 'Xong?'}
             </button>
@@ -83,7 +92,7 @@ function GoalCard({ goal, onChange, onDelete }) {
               type="button"
               className={MINI}
               onClick={() => {
-                setDraft({ title: goal.title, deadline: goal.deadline });
+                setDraft({ title: goal.title, deadline: goal.deadline || '' });
                 setEditing(true);
               }}
             >
@@ -92,7 +101,7 @@ function GoalCard({ goal, onChange, onDelete }) {
             <button
               type="button"
               className={`${MINI} text-berry-500`}
-              onClick={() => window.confirm(`Xóa mục tiêu "${goal.title}"?`) && onDelete()}
+              onClick={() => window.confirm(`Xóa mục tiêu "${goal.title}"?`) && actions.removeGoal(goal.id)}
             >
               Xóa
             </button>
@@ -103,35 +112,41 @@ function GoalCard({ goal, onChange, onDelete }) {
         <div className="h-full rounded-full bg-grass-500" style={{ width: `${percent}%` }} />
       </div>
       <ul className="mt-4 space-y-2.5 text-sm">
-        {goal.tasks.map((t) => (
-          <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border-2 border-ink-700 px-3 py-2.5">
-            <button
-              type="button"
-              onClick={() => setTasks(goal.tasks.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)))}
-              className={`min-w-0 flex-1 text-left font-bold ${t.done ? 'text-ink-400 line-through' : ''}`}
-              aria-pressed={t.done}
-              title="Bấm để đánh dấu xong hoặc chưa xong"
-            >
-              <span className={t.done ? 'text-gold-500' : 'text-ink-400'}>{t.done ? '✓ ' : '○ '}</span>
-              {t.title}
-            </button>
-            <span className="shrink-0 text-xs font-bold text-sky-500">{t.pomodoros} phiên</span>
-            <button
-              type="button"
-              aria-label={`Xóa nhiệm vụ ${t.title}`}
-              className="shrink-0 text-ink-400"
-              onClick={() => setTasks(goal.tasks.filter((x) => x.id !== t.id))}
-            >
-              ✕
-            </button>
-          </li>
-        ))}
+        {goal.tasks.map((t) => {
+          const taskDone = t.status === 'done';
+          return (
+            <li key={t.id} className="flex items-center justify-between gap-3 rounded-xl border-2 border-ink-700 px-3 py-2.5">
+              <button
+                type="button"
+                onClick={() => actions.editTask(t.id, { status: taskDone ? 'todo' : 'done' })}
+                className={`min-w-0 flex-1 text-left font-bold ${taskDone ? 'text-ink-400 line-through' : ''}`}
+                aria-pressed={taskDone}
+                title="Bấm để đánh dấu xong hoặc chưa xong"
+              >
+                <span className={taskDone ? 'text-gold-500' : 'text-ink-400'}>{taskDone ? '✓ ' : '○ '}</span>
+                {t.title}
+              </button>
+              <span className="shrink-0 text-xs font-bold text-sky-500">
+                {t.donePomodoros}/{t.estimatedPomodoros} phiên
+              </span>
+              <button
+                type="button"
+                aria-label={`Xóa nhiệm vụ ${t.title}`}
+                className="shrink-0 text-ink-400"
+                onClick={() => actions.removeTask(t.id)}
+              >
+                ✕
+              </button>
+            </li>
+          );
+        })}
       </ul>
       <form onSubmit={addTask} className="mt-4 space-y-2 border-t-2 border-ink-700 pt-4">
         <input
           className={INPUT}
           placeholder="Thêm nhiệm vụ mới…"
           value={task.title}
+          maxLength={200}
           onChange={(e) => setTask({ ...task, title: e.target.value })}
         />
         <div className="flex items-center gap-3">
@@ -162,16 +177,11 @@ function AddGoalForm({ onAdd }) {
     setForm({ title: '', deadline: '' });
     setOpen(false);
   };
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
-    onAdd({
-      id: Date.now(),
-      title: form.title.trim(),
-      deadline: form.deadline,
-      tasks: [],
-    });
-    reset();
+    const res = await onAdd({ title: form.title.trim(), deadline: form.deadline || null });
+    if (res) reset();
   };
 
   if (!open) {
@@ -186,9 +196,7 @@ function AddGoalForm({ onAdd }) {
     <form onSubmit={submit} className="card space-y-5 p-5">
       <div>
         <h3 className="text-lg font-black">Mục tiêu mới</h3>
-        <p className="text-sm font-semibold text-ink-400">
-          Tự đặt mục tiêu, rồi thêm nhiệm vụ nhỏ.
-        </p>
+        <p className="text-sm font-semibold text-ink-400">Tự đặt mục tiêu, rồi thêm nhiệm vụ nhỏ.</p>
       </div>
 
       <label className="block">
@@ -197,6 +205,7 @@ function AddGoalForm({ onAdd }) {
           className={INPUT}
           placeholder="Ví dụ: Học xong Python cơ bản"
           value={form.title}
+          maxLength={200}
           onChange={(e) => setForm({ ...form, title: e.target.value })}
           autoFocus
         />
@@ -220,16 +229,13 @@ function AddGoalForm({ onAdd }) {
 }
 
 export default function StudyPage() {
-  const { goals, update } = useGoals();
+  const { goals, loading, error, reward, clearReward, notifyReward, reload, addGoal, ...actions } = useGoals();
   const [expanded, setExpanded] = useState(false); // true: ẩn danh sách, cảnh nền toàn màn hình
-  const renderGoal = (g) => (
-    <GoalCard
-      key={g.id}
-      goal={g}
-      onChange={(ng) => update(goals.map((x) => (x.id === g.id ? ng : x)))}
-      onDelete={() => update(goals.filter((x) => x.id !== g.id))}
-    />
-  );
+
+  // Nhiệm vụ chưa xong của các mục tiêu đang làm: chọn để gắn vào phiên Pomodoro
+  const openTasks = goals
+    .filter((g) => g.status === 'active')
+    .flatMap((g) => g.tasks.filter((t) => t.status === 'todo').map((t) => ({ id: t.id, title: t.title, goalTitle: g.title })));
 
   return (
     <div className="space-y-8 lg:grid lg:grid-cols-5 lg:items-start lg:gap-8 lg:space-y-0">
@@ -237,19 +243,35 @@ export default function StudyPage() {
         <div className={expanded ? 'hidden' : ''}>
           <h1 className="text-3xl font-black">Mục tiêu</h1>
           <p className="mt-2 font-semibold text-ink-200">
-            Đặt mục tiêu của riêng bạn, bật Pomodoro và tập trung. Mỗi phiên hoàn thành sẽ tưới cây và nuôi thú cưng.
+            Đặt mục tiêu của riêng bạn, bật Pomodoro và tập trung. Mỗi phiên hoàn thành sẽ cho XP và xu.
           </p>
         </div>
-        <PomodoroTimer expanded={expanded} onToggleExpand={() => setExpanded((v) => !v)} />
+        <PomodoroTimer
+          expanded={expanded}
+          onToggleExpand={() => setExpanded((v) => !v)}
+          tasks={openTasks}
+          onSessionFinished={(res) => {
+            reload(); // số phiên đã học của nhiệm vụ vừa đổi
+            notifyReward(res.reward);
+          }}
+        />
       </section>
 
-      <div className={`space-y-8 lg:col-span-3 ${expanded ? 'hidden' : ''}`}>
-        <section className="space-y-4">
-          <p className="text-xs font-extrabold uppercase tracking-wide text-ink-400">Mục tiêu của bạn</p>
-          {goals.map(renderGoal)}
-          {goals.length === 0 && <p className="text-sm font-bold text-ink-400">Chưa có mục tiêu nào. Hãy thêm một mục tiêu.</p>}
-          <AddGoalForm onAdd={(g) => update([...goals, g])} />
-        </section>
+      <div className={`space-y-4 lg:col-span-3 ${expanded ? 'hidden' : ''}`}>
+        <RewardBanner reward={reward} onClose={clearReward} />
+        {error && (
+          <p role="alert" className="rounded-xl border-2 border-berry-500 px-3 py-2 text-sm font-bold text-berry-500">
+            {error}
+          </p>
+        )}
+        {loading && <p className="text-sm font-bold text-ink-400">Đang tải mục tiêu…</p>}
+        {!loading && goals.length === 0 && !error && (
+          <p className="text-sm font-bold text-ink-400">Chưa có mục tiêu nào. Hãy thêm một mục tiêu.</p>
+        )}
+        {goals.map((g) => (
+          <GoalCard key={g.id} goal={g} actions={actions} />
+        ))}
+        <AddGoalForm onAdd={addGoal} />
       </div>
     </div>
   );

@@ -1,18 +1,20 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import ThemeToggle from '../components/ThemeToggle.jsx';
-import { SAMPLE_PET, SAMPLE_STATS as s } from '../data/sampleData.js';
+import { useAuth, useStats } from '../context/AuthContext.jsx';
+import { SAMPLE_PET } from '../data/sampleData.js';
 
 // Trang chủ vừa khít một màn hình, không cuộn: chỉ giữ phần cần nhìn ngay (tiến độ hôm nay, lịch tháng).
-// Dữ liệu là dữ liệu mẫu; từ Đợt 2 lấy từ API.
+// Chỉ số lấy từ API (người dùng đăng nhập); thú cưng vẫn là dữ liệu mẫu cho tới Đợt 3.
 
 const CARD = 'rounded-3xl border-2 border-paper-line bg-plum shadow-[0_4px_0_var(--color-paper-line)]';
 
 function Header() {
+  const { user } = useAuth();
   return (
     <header className="flex items-center justify-between">
       <div>
-        <p className="text-xs font-bold text-fg/60">Chào bạn quay lại 👋</p>
+        <p className="text-xs font-bold text-fg/60">Chào {user.displayName} 👋</p>
         <h1 className="text-xl font-black leading-tight">Hôm nay học gì nào?</h1>
       </div>
       <div className="flex items-center gap-2">
@@ -50,6 +52,8 @@ function Ring({ percent }) {
 }
 
 function Hero() {
+  const s = useStats();
+  const { settings } = useAuth();
   const dailyPercent = Math.min(100, Math.round((s.dailyMinutes / s.dailyGoalMinutes) * 100));
   const levelPercent = Math.round(((s.xp - s.levelStartXp) / (s.nextLevelXp - s.levelStartXp)) * 100);
 
@@ -78,13 +82,14 @@ function Hero() {
         to="/study"
         className="relative mt-3 block rounded-2xl bg-sun py-2.5 text-center text-sm font-black text-onsun shadow-[0_4px_0_#c9a600] active:translate-y-1 active:shadow-none lg:mt-8 lg:py-4 lg:text-lg"
       >
-        ▶ Bắt đầu phiên 25 phút
+        ▶ Bắt đầu phiên {settings.focusMinutes} phút
       </Link>
     </div>
   );
 }
 
 function Stats() {
+  const s = useStats();
   const stats = [
     { icon: '🔥', value: s.streak, label: 'ngày liên tiếp' },
     { icon: '🪙', value: s.coins, label: 'xu' },
@@ -107,8 +112,9 @@ const MONTHS = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Th�
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
-// Lịch tháng: ngày đã học là chuỗi ngày liên tiếp kết thúc hôm nay (dữ liệu mẫu; Đợt 2 lấy từ study_sessions)
+// Lịch tháng: ngày đã học là chuỗi ngày liên tiếp kết thúc hôm nay (suy ra từ chuỗi ngày hiện tại)
 function Calendar() {
+  const s = useStats();
   const today = new Date();
   const [view, setView] = useState({ y: today.getFullYear(), m: today.getMonth() });
 

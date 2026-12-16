@@ -1,28 +1,32 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { cancelSession, finishSession, getCurrentSession, startSession } from '../api/sessions.api.js';
+import { errorMessage } from '../api/http.js';
+import { useAuth } from '../context/AuthContext.jsx';
 
 // Cảnh nặng hơn nên tải riêng, không làm chậm các trang khác
 const RainyStudioScene = lazy(() => import('./RainyStudioScene.jsx'));
 
-// Mặc định khớp gamification.config.js (session.defaultMinutes); Đợt 2 lấy từ user_settings
-const DEFAULT_DURATIONS = { focus: 25, short: 5, long: 15 };
 const LABEL = { focus: 'Tập trung', short: 'Nghỉ ngắn', long: 'Nghỉ dài' };
-const SESSIONS_BEFORE_LONG = 4;
-const DURATIONS_KEY = 'sg-pomodoro-durations';
 
-function readDurations() {
-  try {
-    return { ...DEFAULT_DURATIONS, ...JSON.parse(localStorage.getItem(DURATIONS_KEY) || '{}') };
-  } catch {
-    return { ...DEFAULT_DURATIONS };
-  }
-}
+// Thời lượng lấy từ cài đặt Pomodoro của người dùng (bảng pomodoro_settings)
+const toDurations = (st) => ({ focus: st.focusMinutes, short: st.shortBreakMinutes, long: st.longBreakMinutes });
+const SETTING_KEY = { focus: 'focusMinutes', short: 'shortBreakMinutes', long: 'longBreakMinutes' };
+
+// Thời gian server ghi dạng 'YYYY-MM-DD HH:mm:ss' theo giờ máy
+const parseServerTime = (value) => new Date(String(value).replace(' ', 'T'));
 
 const pad = (n) => String(n).padStart(2, '0');
 
-// Đồng hồ xem trước; Đợt 2 mỗi phiên tập trung hoàn thành sẽ tạo study_sessions qua API
+// Mỗi phiên tập trung tạo một study_sessions qua API; hết giờ thì server tính thưởng (XP, xu, chuỗi ngày).
+// tasks: nhiệm vụ chưa xong có thể gắn vào phiên; onSessionFinished(kết quả) báo cho trang cha khi phiên kết thúc.
 // onToggleExpand (tùy chọn): hiện nút > / < để trang cha ẩn danh sách và phóng cảnh ra toàn màn hình
-export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
-  const [durs, setDurs] = useState(readDurations);
+export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks = [], onSessionFinished }) {
+  const { settings, updateSettings, setUser } = useAuth();
+  const SESSIONS_BEFORE_LONG = settings.sessionsBeforeLongBreak;
+  const [durs, setDurs] = useState(() => toDurations(settings));
+  const [taskId, setTaskId] = useState('');
+  const [note, setNote] = useState(''); // kết quả phiên vừa xong hoặc lỗi
+  const sessionId = useRef(null); // phiên đang chạy trên server (chỉ có ở chế độ tập trung)
   const [mode, setMode] = useState('focus');
   const [left, setLeft] = useState(durs.focus * 60);
   const [running, setRunning] = useState(false);
@@ -34,21 +38,64 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
   const audio = useRef({ ctx: null });
   const rainAudio = useRef(null);
 
+  // Rời khỏi phiên tập trung giữa chừng (đặt lại, đổi chế độ) thì hủy phiên trên server, không thưởng
+  function abandonSession() {
+    const id = sessionId.current;
+    sessionId.current = null;
+    if (id) cancelSession(id).catch(() => {});
+  }
+
   function switchMode(m, d = durs) {
+    abandonSession();
     setRunning(false);
     setMode(m);
     setLeft(d[m] * 60);
   }
 
-  const finish = () => {
+  const finish = async () => {
     setRunning(false);
-    chime();
-    if (mode === 'focus') {
-      const next = done + 1;
-      setDone(next);
-      switchMode(next % SESSIONS_BEFORE_LONG === 0 ? 'long' : 'short');
-    } else switchMode('focus');
+    if (settings.soundEnabled) chime();
+    if (mode !== 'focus') return switchMode('focus');
+
+    const id = sessionId.current;
+    sessionId.current = null;
+    if (id) {
+      try {
+        const res = await finishSession(id);
+        setUser(res.user);
+        setNote(
+          res.counted
+            ? `Đã ghi nhận phiên ${res.actualMinutes} phút`
+            : `Phiên chỉ ${res.actualMinutes} phút nên không được tính`,
+        );
+        onSessionFinished?.(res);
+      } catch (err) {
+        setNote(errorMessage(err));
+      }
+    }
+    const next = done + 1;
+    setDone(next);
+    switchMode(next % SESSIONS_BEFORE_LONG === 0 ? 'long' : 'short');
   };
+
+  // Tải lại trang giữa phiên: khôi phục phiên đang chạy với thời gian còn lại tính từ giờ bắt đầu
+  useEffect(() => {
+    let cancelled = false;
+    getCurrentSession()
+      .then((session) => {
+        if (cancelled || !session) return;
+        sessionId.current = session.id;
+        if (session.taskId) setTaskId(String(session.taskId));
+        const remain = Math.max(0, session.plannedMinutes * 60 - Math.floor((Date.now() - parseServerTime(session.startedAt)) / 1000));
+        setMode('focus');
+        setLeft(remain);
+        setRunning(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Tính theo giờ thực để không trôi khi tab chạy nền
   useEffect(() => {
@@ -77,14 +124,22 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
     [],
   );
 
-  const changeDuration = (m, raw, max) => {
-    const v = Math.min(max, Math.max(1, Math.round(Number(raw) || durs[m])));
-    const next = { ...durs, [m]: v };
-    setDurs(next);
-    try {
-      localStorage.setItem(DURATIONS_KEY, JSON.stringify(next));
-    } catch {
-      // bỏ qua nếu trình duyệt chặn lưu trữ
+  // Sửa số phút trong ô nhập (chỉ cập nhật tạm); lưu vào cài đặt khi rời khỏi ô
+  const changeDuration = (m, raw) => {
+    const v = Math.max(0, Math.round(Number(raw) || 0));
+    setDurs((d) => ({ ...d, [m]: v }));
+  };
+  const commitDuration = async (m, min, max) => {
+    const v = Math.min(max, Math.max(min, durs[m] || settings[SETTING_KEY[m]]));
+    setDurs((d) => ({ ...d, [m]: v }));
+    if (v !== settings[SETTING_KEY[m]]) {
+      try {
+        await updateSettings({ [SETTING_KEY[m]]: v });
+      } catch (err) {
+        setDurs(toDurations(settings));
+        setNote(errorMessage(err));
+        return;
+      }
     }
     if (m === mode && !running) setLeft(v * 60);
   };
@@ -151,15 +206,27 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
     });
   }
 
-  const toggleRun = () => {
-    if (!running) ensureAudio(); // mở sẵn âm thanh để tiếng chuông kêu được khi hết giờ
-    setRunning((r) => !r);
+  const toggleRun = async () => {
+    if (running) return setRunning(false);
+    ensureAudio(); // mở sẵn âm thanh để tiếng chuông kêu được khi hết giờ
+    setNote('');
+    // Bắt đầu một phiên tập trung mới: tạo study_sessions trên server (phiên được khôi phục thì đã có sẵn id)
+    if (mode === 'focus' && !sessionId.current) {
+      try {
+        const session = await startSession({ plannedMinutes: durs.focus, ...(taskId && { taskId: Number(taskId) }) });
+        sessionId.current = session.id;
+      } catch (err) {
+        return setNote(errorMessage(err));
+      }
+    }
+    setRunning(true);
   };
   const reset = () => switchMode(mode);
   const skip = () => {
     setLeft(0);
     setRunning(true);
   };
+  const canPickTask = mode === 'focus' && !sessionId.current && !running;
   const toggleFx = (key) => setFx((f) => ({ ...f, [key]: !f[key] }));
 
   const m = Math.floor(left / 60);
@@ -196,6 +263,23 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
           <em>:</em>
           {pad(s)}
         </div>
+
+        {mode === 'focus' && tasks.length > 0 && (
+          <select
+            className="studio-input !py-1.5 text-sm"
+            value={taskId}
+            onChange={(e) => setTaskId(e.target.value)}
+            disabled={!canPickTask}
+            aria-label="Nhiệm vụ của phiên này"
+          >
+            <option value="">Học tự do (không gắn nhiệm vụ)</option>
+            {tasks.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title} — {t.goalTitle}
+              </option>
+            ))}
+          </select>
+        )}
 
         <div className="flex items-center gap-2">
           <button type="button" className="studio-btn is-primary" onClick={toggleRun}>
@@ -240,23 +324,31 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand }) {
           </button>
         </div>
 
+        {note && (
+          <p role="status" className="text-xs font-bold text-[color:var(--studio-lantern)]">
+            {note}
+          </p>
+        )}
+
         <details className="text-xs text-[color:var(--studio-dim)]">
           <summary className="cursor-pointer list-none">Thời lượng (phút)</summary>
           <div className="mt-2 grid grid-cols-3 gap-2">
             {[
-              ['focus', 120],
-              ['short', 60],
-              ['long', 60],
-            ].map(([key, max]) => (
+              ['focus', 5, 120],
+              ['short', 1, 30],
+              ['long', 5, 60],
+            ].map(([key, min, max]) => (
               <label key={key} className="grid gap-1">
                 {LABEL[key]}
                 <input
                   type="number"
-                  min="1"
+                  min={min}
                   max={max}
                   className="studio-input !px-2 !py-1.5 tabular-nums"
-                  value={durs[key]}
-                  onChange={(e) => changeDuration(key, e.target.value, max)}
+                  value={durs[key] || ''}
+                  disabled={running || (key === 'focus' && Boolean(sessionId.current))}
+                  onChange={(e) => changeDuration(key, e.target.value)}
+                  onBlur={() => commitDuration(key, min, max)}
                 />
               </label>
             ))}

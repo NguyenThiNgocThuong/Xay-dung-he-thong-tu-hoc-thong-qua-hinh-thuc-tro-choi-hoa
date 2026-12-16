@@ -1,0 +1,82 @@
+import pool from '../config/db.js';
+import ApiError from '../utils/ApiError.js';
+import { validate } from '../utils/validate.js';
+import { getProfile, toSettings } from '../services/user.service.js';
+
+// GET /api/users/me
+export async function getMe(req, res) {
+  res.json({ user: await getProfile(req.user.id) });
+}
+
+// PATCH /api/users/me
+export async function updateMe(req, res) {
+  const data = validate(req.body, {
+    displayName: { type: 'string', label: 'Tên hiển thị', min: 2, max: 100 },
+    avatar: { type: 'string', label: 'Ảnh đại diện', max: 255, nullable: true },
+    dailyGoalMinutes: { type: 'int', label: 'Mục tiêu phút mỗi ngày', min: 5, max: 720 },
+  });
+
+  const columns = { displayName: 'display_name', avatar: 'avatar', dailyGoalMinutes: 'daily_goal_minutes' };
+  const sets = Object.keys(data).filter((k) => data[k] !== undefined);
+  if (sets.length > 0) {
+    await pool.query(
+      `UPDATE users SET ${sets.map((k) => `${columns[k]} = ?`).join(', ')} WHERE id = ?`,
+      [...sets.map((k) => data[k]), req.user.id],
+    );
+  }
+  res.json({ user: await getProfile(req.user.id) });
+}
+
+// GET /api/users/me/settings
+export async function getSettings(req, res) {
+  const [rows] = await pool.query('SELECT * FROM pomodoro_settings WHERE user_id = ?', [req.user.id]);
+  if (rows.length === 0) throw new ApiError(404, 'Chưa có cài đặt Pomodoro');
+  res.json({ settings: toSettings(rows[0]) });
+}
+
+// PUT /api/users/me/settings
+export async function updateSettings(req, res) {
+  const data = validate(req.body, {
+    focusMinutes: { type: 'int', label: 'Số phút học', min: 5, max: 120 },
+    shortBreakMinutes: { type: 'int', label: 'Số phút nghỉ ngắn', min: 1, max: 30 },
+    longBreakMinutes: { type: 'int', label: 'Số phút nghỉ dài', min: 5, max: 60 },
+    sessionsBeforeLongBreak: { type: 'int', label: 'Số phiên trước nghỉ dài', min: 2, max: 10 },
+    soundEnabled: { type: 'bool', label: 'Âm thanh' },
+  });
+
+  const columns = {
+    focusMinutes: 'focus_minutes',
+    shortBreakMinutes: 'short_break_minutes',
+    longBreakMinutes: 'long_break_minutes',
+    sessionsBeforeLongBreak: 'sessions_before_long_break',
+    soundEnabled: 'sound_enabled',
+  };
+  const keys = Object.keys(data).filter((k) => data[k] !== undefined);
+  if (keys.length > 0) {
+    await pool.query(
+      `UPDATE pomodoro_settings SET ${keys.map((k) => `${columns[k]} = ?`).join(', ')} WHERE user_id = ?`,
+      [...keys.map((k) => data[k]), req.user.id],
+    );
+  }
+  const [rows] = await pool.query('SELECT * FROM pomodoro_settings WHERE user_id = ?', [req.user.id]);
+  res.json({ settings: toSettings(rows[0]) });
+}
+
+// GET /api/users/me/rewards?limit=20 - lịch sử phần thưởng
+export async function getRewards(req, res) {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+  const [rows] = await pool.query(
+    'SELECT id, source_type, xp, coins, content, created_at FROM rewards WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+    [req.user.id, limit],
+  );
+  res.json({
+    rewards: rows.map((r) => ({
+      id: r.id,
+      type: r.source_type,
+      xp: r.xp,
+      coins: r.coins,
+      content: r.content,
+      createdAt: r.created_at,
+    })),
+  });
+}

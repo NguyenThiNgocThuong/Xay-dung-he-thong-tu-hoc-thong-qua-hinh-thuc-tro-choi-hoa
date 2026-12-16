@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation } from 'react-router';
-import { SAMPLE_STATS as s } from '../data/sampleData.js';
+import { useStats } from '../context/AuthContext.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
 
 // Thanh dưới hiển thị chữ, mục đang chọn có khung xanh
@@ -8,10 +8,12 @@ const NAV = [
   { to: '/study', label: 'Mục tiêu' },
   { to: '/pet', label: 'Thú cưng' },
   { to: '/garden', label: 'Khu vườn' },
+  { to: '/profile', label: 'Hồ sơ' },
 ];
 
 // Thanh chỉ số trên cùng: cấp độ, chuỗi ngày, xu, XP
 function TopBar() {
+  const s = useStats();
   return (
     <div className="sticky top-0 z-30 flex h-14 items-center justify-between bg-ink-900 px-5 text-base font-extrabold md:px-8">
       <span className="flex items-center gap-2 text-ink-200">

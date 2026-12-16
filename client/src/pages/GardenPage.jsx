@@ -4,7 +4,7 @@ import GardenScene, { THEMES, VIEW_PRESETS, getUsableSlots } from '../three/Gard
 import { sizeForLevel, nextExpansion } from '../data/gardenExpansion.js';
 import { ZONES, isZoneUnlocked } from '../data/gardenZones.js';
 import { getZoneSlots } from '../three/Zones.jsx';
-import { SAMPLE_STATS as s } from '../data/sampleData.js';
+import { useStats } from '../context/AuthContext.jsx';
 
 // Dữ liệu mẫu, sinh theo quy luật để lấp phần lớn các ô của hòn đảo.
 // Từ Đợt 3 lấy từ API /garden.
@@ -99,12 +99,13 @@ function StatTile({ icon, value, label, color }) {
 }
 
 export default function GardenPage() {
+  const s = useStats();
   const [theme, setTheme] = useState('spring');
   const [command, setCommand] = useState(null); // lệnh đổi góc nhìn gửi vào cảnh 3D
   const [dragMode, setDragMode] = useState('pan'); // kéo chuột trái: dời hoặc xoay
   const [autoRotate, setAutoRotate] = useState(false);
   const send = (cmd) => setCommand({ ...cmd }); // object mới mỗi lần để lệnh lặp lại vẫn có tác dụng
-  const [level, setLevel] = useState(s.level); // xem trước cấp độ; thật sự lấy từ users.level_id ở Đợt 2
+  const [level, setLevel] = useState(s.level); // ban đầu là cấp thật của người dùng; thanh chọn cấp chỉ để xem trước các vùng mở khóa
   const size = sizeForLevel(level);
   const next = nextExpansion(level);
   const slots = useMemo(() => getUsableSlots(size), [size]);
