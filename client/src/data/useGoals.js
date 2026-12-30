@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import * as goalsApi from '../api/goals.api.js';
 import { errorMessage } from '../api/http.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { celebrate, levelCheers } from './petCheer.js';
 
 // Mục tiêu đã hoàn thành chưa
 export const isGoalDone = (goal) => goal.status === 'completed';
@@ -38,8 +39,9 @@ export function useGoals() {
 
   const replaceGoal = (goal) => setGoals((list) => list.map((g) => (g.id === goal.id ? goal : g)));
 
-  // Chạy một thao tác API; lỗi thì báo ra `error` thay vì ném tiếp
-  const run = async (action) => {
+  // Chạy một thao tác API; lỗi thì báo ra `error` thay vì ném tiếp.
+  // cheers(result): thành tích để bé thú cưng ăn mừng (chỉ khi thật sự có thưởng, tự bấm xong để lấy thưởng thì không)
+  const run = async (action, cheers = null) => {
     try {
       const result = await action();
       setError('');
@@ -48,6 +50,7 @@ export function useGoals() {
       if (earned && (earned.xp > 0 || earned.coins > 0)) {
         setReward(earned);
         refreshUser();
+        celebrate([...levelCheers(earned), ...(cheers?.(result) ?? [])]);
       }
       return result;
     } catch (err) {
@@ -78,7 +81,7 @@ export function useGoals() {
       const res = await goalsApi.updateGoal(id, data);
       replaceGoal(res.goal);
       return res;
-    }),
+    }, (res) => (data.status === 'completed' ? [{ kind: 'goal', text: `🏆 Hoàn thành mục tiêu "${res.goal.title}"! {name} ăn mừng rộn ràng` }] : [])),
     removeGoal: (id) => run(async () => {
       await goalsApi.deleteGoal(id);
       setGoals((list) => list.filter((g) => g.id !== id));
@@ -96,6 +99,13 @@ export function useGoals() {
       const res = await goalsApi.updateTask(id, data);
       replaceGoal(res.goal);
       return res;
+    }, (res) => {
+      if (data.status !== 'done') return [];
+      const task = res.goal.tasks.find((t) => t.id === id);
+      return [
+        { kind: 'task', text: `✅ Xong nhiệm vụ "${task?.title ?? ''}"! {name} xoay vòng khen bạn` },
+        res.goal.status === 'completed' && { kind: 'goal', text: `🏆 Hoàn thành mục tiêu "${res.goal.title}"! {name} ăn mừng rộn ràng` },
+      ].filter(Boolean);
     }),
     removeTask: (id) => run(async () => {
       await goalsApi.deleteTask(id);

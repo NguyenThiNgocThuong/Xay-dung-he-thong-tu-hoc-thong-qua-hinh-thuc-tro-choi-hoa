@@ -51,12 +51,13 @@ INSERT INTO item_categories (code, name, description) VALUES
 ('garden_decor', 'Công trình vườn', 'Nhà và đồ trang trí đặt lên ô đất trong khu vườn'),
 ('garden_theme', 'Phong cảnh vườn', 'Đổi phong cảnh khu vườn, mua một lần dùng mãi'),
 ('pet_theme', 'Phong cảnh sân', 'Đổi phong cảnh sân thú cưng, mua một lần dùng mãi'),
-('pet_landmark', 'Công trình sân', 'Đổi mẫu nhà, giếng, đài nước trên sân thú cưng, mua một lần dùng mãi');
+('pet_landmark', 'Công trình sân', 'Đổi mẫu nhà, giếng, đài nước trên sân thú cưng, mua một lần dùng mãi'),
+('produce', 'Nông sản', 'Thu hoạch từ khu vườn, bán ở Chợ hoặc giao đơn hàng');
 
 INSERT INTO items (name, description, category_id, price, effect_value, model_key) VALUES
 -- Thức ăn: effect_value = số điểm độ no được cộng
 ('Bánh quy hạt',    'Món ăn vặt, +30 độ no',              (SELECT id FROM item_categories WHERE code = 'food'),      15, 30, 'food_cookie'),
-('Táo đỏ',          'Trái cây tươi, +20 độ no',           (SELECT id FROM item_categories WHERE code = 'food'),      10, 20, 'food_apple'),
+('Sữa ấm',          'Bình sữa cho bé còn non, bé lớn cũng uống được, +20 độ no', (SELECT id FROM item_categories WHERE code = 'food'),      10, 20, 'food_milk'),
 ('Bữa tiệc lớn',    'No căng bụng, +60 độ no',            (SELECT id FROM item_categories WHERE code = 'food'),      35, 60, 'food_feast'),
 ('Cà rốt tươi', 'Món khoái khẩu của Thỏ: cà rốt giòn ngọt còn lá, +35 độ no (chỉ Thỏ ăn)', (SELECT id FROM item_categories WHERE code = 'food'), 15, 35, 'food_carrot'),
 ('Xương gặm', 'Món khoái khẩu của Cún: xương sữa thơm giòn, +40 độ no (chỉ Cún ăn)', (SELECT id FROM item_categories WHERE code = 'food'), 20, 40, 'food_bone'),
@@ -104,6 +105,29 @@ SELECT REPLACE(s.name, 'Hạt ', 'Chậu '), CONCAT('Chậu hoa trang trí sân 
        (SELECT id FROM item_categories WHERE code = 'decor'), 0, 0, CONCAT('decor_', s.model_key), 0
 FROM items s
 WHERE s.category_id = (SELECT id FROM item_categories WHERE code = 'seed');
+
+-- Nông sản thu hoạch (loại produce, không bán ở cửa hàng): mỗi loại hạt một món, model_key = 'crop_' + tên hạt bỏ 'seed_',
+-- giá bán lẻ ở Chợ = giá hạt x 1.5 (tối thiểu 10 xu, khớp plant.harvest trong gamification.config.js)
+INSERT INTO items (name, description, category_id, price, effect_value, model_key, is_active)
+SELECT c.name, c.description, (SELECT id FROM item_categories WHERE code = 'produce'),
+       GREATEST(10, ROUND(s.price * 1.5)), 0, CONCAT('crop_', SUBSTRING(s.model_key, 6)), 0
+FROM items s
+JOIN (
+  SELECT 'seed_sunflower' AS seed, 'Hoa hướng dương' AS name, 'Bông hướng dương vàng rực vừa cắt từ vườn' AS description
+  UNION ALL SELECT 'seed_tulip', 'Bó tulip', 'Bó tulip nhiều màu buộc ruy băng'
+  UNION ALL SELECT 'seed_cactus', 'Hoa xương rồng', 'Bông hoa hồng tím nở trên đỉnh xương rồng'
+  UNION ALL SELECT 'seed_rose', 'Bó hoa hồng', 'Bó hồng phấn thơm ngát'
+  UNION ALL SELECT 'seed_maple', 'Lá phong đỏ', 'Chùm lá phong đỏ cam để ép khô, trang trí'
+  UNION ALL SELECT 'seed_lotus', 'Đài sen', 'Bông sen hồng và đài sen non'
+  UNION ALL SELECT 'seed_sakura', 'Cành anh đào', 'Cành hoa anh đào hồng phấn'
+  UNION ALL SELECT 'seed_frost', 'Quả thông sương', 'Quả thông phủ sương trắng lấp lánh'
+  UNION ALL SELECT 'seed_lilac', 'Chùm tử đinh hương', 'Chùm hoa tím thơm dịu'
+  UNION ALL SELECT 'seed_lavender', 'Bó oải hương', 'Bó oải hương tím khô thơm nồng'
+  UNION ALL SELECT 'seed_rose_gold', 'Hồng vàng ánh kim', 'Bông hồng cánh vàng hiếm có'
+  UNION ALL SELECT 'seed_rainbow', 'Hoa cầu vồng', 'Chùm hoa đủ bảy sắc cầu vồng'
+  UNION ALL SELECT 'seed_moon_tulip', 'Tulip ánh trăng', 'Bó tulip tím nhạt, xanh băng, trắng ngà'
+) c ON c.seed = s.model_key
+WHERE NOT EXISTS (SELECT 1 FROM items x WHERE x.model_key = CONCAT('crop_', SUBSTRING(s.model_key, 6)));
 
 -- Công trình vườn (đặt lên ô đất, cỡ theo gardenDecor.footprint) và phong cảnh vườn (Xuân miễn phí, không có vật phẩm)
 INSERT INTO items (name, description, category_id, price, effect_value, model_key) VALUES

@@ -13,6 +13,10 @@
     "start": "node src/server.js",
     "seed:demo": "node scripts/seed-demo.js",
     "seed:test": "node scripts/seed-test.js",
+    "seed:leaderboard": "node scripts/seed-leaderboard.js",
+    "seed:revenue": "node scripts/seed-revenue.js",
+    "seed:ads": "node scripts/seed-ads.js",
+    "seed:gifts": "node scripts/seed-gifts.js",
     "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {

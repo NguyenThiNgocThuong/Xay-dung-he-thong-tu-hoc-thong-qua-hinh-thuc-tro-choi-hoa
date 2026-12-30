@@ -2,7 +2,7 @@
 // biểu tượng riêng thì dùng biểu tượng chung của loại vật phẩm.
 const ICONS = {
   food_cookie: '🍪',
-  food_apple: '🍎',
+  food_milk: '🍼',
   food_feast: '🍱',
   food_cake: '🎂',
   food_carrot: '🥕',
@@ -61,14 +61,28 @@ const ICONS = {
   yard_autumn: '🍁',
   yard_winter: '❄️',
   yard_lilac: '💜',
+  // Nông sản thu hoạch (bán ở Chợ)
+  crop_sunflower: '🌻',
+  crop_tulip: '🌷',
+  crop_cactus: '🌵',
+  crop_rose: '🌹',
+  crop_maple: '🍁',
+  crop_lotus: '🪷',
+  crop_sakura: '🌸',
+  crop_frost: '❄️',
+  crop_lilac: '💜',
+  crop_lavender: '🪻',
+  crop_rose_gold: '🌼',
+  crop_rainbow: '🌈',
+  crop_moon_tulip: '🌙',
 };
 
-const CATEGORY_ICONS = { food: '🍽️', accessory: '🎁', seed: '🌱', decor: '🪴', garden_decor: '🏡', garden_theme: '🏞️', pet_theme: '🌸', pet_landmark: '🏠' };
+const CATEGORY_ICONS = { food: '🍽️', accessory: '🎁', seed: '🌱', decor: '🪴', garden_decor: '🏡', garden_theme: '🏞️', pet_theme: '🌸', pet_landmark: '🏠', produce: '🧺' };
 
 // Icon 3D phong cách thú bông xuất từ Xưởng Icon (icon-studio.html, src/iconStudio/icons.js) vào public/icons/.
 // Khóa có trong danh sách này thì hiện ảnh, còn lại dùng emoji ở trên. Xuất món mới thì thêm khóa vào đây.
 const ICON_IMAGES = new Set([
-  'food_apple',
+  'food_milk',
   'food_cookie',
   'food_feast',
   'food_cake',
@@ -104,13 +118,7 @@ const ICON_IMAGES = new Set([
   'seed_frost',
   'seed_lilac',
   'seed_lavender',
-  'ui_play',
-  'ui_collection',
-  'ui_wardrobe',
-  'ui_bag',
-  'ui_water',
   'ui_coin',
-  'ui_harvest',
   'ui_coin_pile',
   'ui_chest',
   'ui_potion',
@@ -148,6 +156,10 @@ const ICON_ALIAS = {
   decor_garden_bench: 'garden_bench',
   decor_garden_lamp: 'garden_lamp',
 };
+
+// Tranh ngang 2:1 của phong cảnh vườn (kể cả Xuân miễn phí), phủ kín thẻ chọn phong cảnh; chưa có thì null
+const THEME_BANNERS = new Set(['spring', 'autumn', 'winter', 'sakura']);
+export const themeBanner = (theme) => (THEME_BANNERS.has(theme) ? `/icons/banner_${theme}@wide.webp` : null);
 
 // Đường dẫn ảnh icon; size 128 đủ nét cho icon hiển thị tới 64px trên màn hình 2x, 256 cho icon lớn. Không có thì null
 export function iconImage(key, size = 128) {

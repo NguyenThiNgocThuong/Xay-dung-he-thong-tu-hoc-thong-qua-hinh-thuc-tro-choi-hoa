@@ -10,7 +10,7 @@ import pool from '../config/db.js';
 import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
 import { validate } from '../utils/validate.js';
-import { addDays, dateString, daysBetween, fillDays, percentChange, summarizeDays, weekRange } from '../utils/rules.js';
+import { addDays, dateString, daysBetween, fillDays, percentChange, streakNow, summarizeDays, weekRange } from '../utils/rules.js';
 
 // Tổng hợp theo ngày trong [start, end] rồi điền đủ mọi ngày
 async function dailyRows(userId, start, end) {
@@ -98,7 +98,8 @@ export async function getWeek(req, res) {
       tasksCompleted: Number(done.n),
       goalDays: days.filter((d) => dailyGoalMinutes > 0 && d.minutes >= dailyGoalMinutes).length,
     },
-    previous: { start: prev.start, end: prev.end, ...previous },
+    // days: từng ngày của tuần trước (cùng thứ tự T2–CN) để biểu đồ cột đôi so sánh từng thứ trong tuần
+    previous: { start: prev.start, end: prev.end, ...previous, days: previousDays.map((d) => ({ date: d.date, minutes: d.minutes, sessions: d.sessions })) },
     change: {
       minutes: percentChange(totals.minutes, previous.minutes),
       sessions: percentChange(totals.sessions, previous.sessions),
@@ -185,7 +186,7 @@ export async function getOverview(req, res) {
             (SELECT COUNT(*) FROM tasks t JOIN goals gg ON gg.id = t.goal_id WHERE gg.user_id = ? AND t.status = 'done') AS tasks`,
     [req.user.id, req.user.id],
   );
-  const [[u]] = await pool.query('SELECT total_xp, current_streak, longest_streak FROM users WHERE id = ?', [req.user.id]);
+  const [[u]] = await pool.query('SELECT total_xp, current_streak, longest_streak, last_study_date FROM users WHERE id = ?', [req.user.id]);
   res.json({
     minutes: Number(s.minutes),
     sessions: Number(s.sessions),
@@ -194,7 +195,7 @@ export async function getOverview(req, res) {
     goalsCompleted: Number(g.goals),
     tasksCompleted: Number(g.tasks),
     xp: u.total_xp,
-    streak: u.current_streak,
+    streak: streakNow(u.current_streak, u.last_study_date),
     longestStreak: u.longest_streak,
   });
 }

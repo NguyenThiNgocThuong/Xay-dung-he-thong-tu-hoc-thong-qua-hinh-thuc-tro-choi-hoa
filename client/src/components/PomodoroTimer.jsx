@@ -12,7 +12,9 @@ import { cancelSession, changeSessionTask, checkInSession, finishSession, getCur
 import { errorMessage } from '../api/http.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getPet } from '../api/pet.api.js';
-import { companionResult, speciesLook } from '../data/petMilestones.js';
+import { FOCUS_RANGE, breaksFor } from '../data/pomodoro.js';
+import { SATIETY, companionResult, speciesLook } from '../data/petMilestones.js';
+import { cheersFromSession, listenCheers, takeCheers, topCheer } from '../data/petCheer.js';
 
 // Cảnh nặng hơn nên tải riêng, không làm chậm các trang khác
 const RainyStudioScene = lazy(() => import('./RainyStudioScene.jsx'));
@@ -20,9 +22,8 @@ const PetCompanion = lazy(() => import('./PetCompanion.jsx'));
 
 const LABEL = { focus: 'Tập trung', short: 'Nghỉ ngắn', long: 'Nghỉ dài' };
 
-// Thời lượng lấy từ cài đặt Pomodoro của người dùng (bảng pomodoro_settings)
-const toDurations = (st) => ({ focus: st.focusMinutes, short: st.shortBreakMinutes, long: st.longBreakMinutes });
-const SETTING_KEY = { focus: 'focusMinutes', short: 'shortBreakMinutes', long: 'longBreakMinutes' };
+// Người dùng chỉ đặt số phút học, giờ nghỉ hệ thống tự tính theo (breaksFor)
+const toDurations = (focus) => ({ focus, ...breaksFor(focus) });
 
 // Thời gian server ghi dạng 'YYYY-MM-DD HH:mm:ss' theo giờ máy
 const parseServerTime = (value) => new Date(String(value).replace(' ', 'T'));
@@ -34,12 +35,11 @@ const DEFAULT_RULES = {
   checkInEveryMinutes: null, // tắt hỏi giữa phiên (khớp server)
   checkInGraceMinutes: 5,
   deepFocus: [],
+  milestoneMinutes: 25,
   chain: {
     autoNextSeconds: 10,
     confirmFrom: 3,
     confirmGraceSeconds: 60,
-    restPerSession: 5,
-    maxRestMinutes: 30,
     bonus: [
       { from: 2, coins: 5, water: 0 },
       { from: 3, coins: 10, water: 1 },
@@ -48,15 +48,26 @@ const DEFAULT_RULES = {
     ],
   },
 };
-// Thưởng chuyên cần của phiên thứ n trong chuỗi (khớp chainBonus trong server/src/utils/rules.js)
-const chainBonusOf = (chain, n) => chain.bonus.filter((b) => n >= b.from).at(-1) ?? null;
+// Chuỗi học chưa có phiên nào (server đếm chuỗi, xem loadChain trong gamification.service.js)
+const NO_CHAIN = { sessions: 0, minutes: 0, runSessions: 0, runMinutes: 0, restMinutes: 0 };
+// Thưởng chuyên cần khi số phút trong chuỗi đi từ before tới after (khớp milestoneReward trong server/src/utils/rules.js)
+function milestoneBonus(rules, before, after) {
+  const total = { coins: 0, water: 0 };
+  for (let n = Math.floor(before / rules.milestoneMinutes) + 1; n <= Math.floor(after / rules.milestoneMinutes); n++) {
+    const b = rules.chain.bonus.filter((x) => n >= x.from).at(-1);
+    total.coins += b?.coins ?? 0;
+    total.water += b?.water ?? 0;
+  }
+  return total;
+}
+const bonusText = (b) => [b.coins ? `+${b.coins} xu` : null, b.water ? `+${b.water}💧` : null].filter(Boolean).join(' ');
 
 // Thông báo hệ thống khi người học đang ở tab khác (đã cho phép), kèm tiếng chuông ở trang
 // urgent: thông báo không tự tắt (requireInteraction) và hiện cả khi đang ở tab này
 function notify(title, body, urgent = false) {
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (urgent || document.hidden)) {
-      new Notification(title, { body, icon: '/favicon.svg', tag: 'study-garden-focus', requireInteraction: urgent, renotify: urgent });
+      new Notification(title, { body, icon: '/logo-192.png', tag: 'study-garden-focus', requireInteraction: urgent, renotify: urgent });
     }
   } catch {
     // trình duyệt không hỗ trợ thì thôi
@@ -67,8 +78,9 @@ function notify(title, body, urgent = false) {
 // Chuỗi phiên liên tiếp (rules.chain): hết phiên, phiên được ghi nhận ngay; nếu người học không bấm "Nghỉ" trong
 // autoNextSeconds giây (đang chăm chú, không để ý giờ) thì tự mở phiên kế tiếp. Từ phiên thứ confirmFrom của chuỗi,
 // hết phiên phải bấm "Vẫn đang học" mới mở phiên mới; không trả lời trong confirmGraceSeconds giây thì tạm dừng
-// (chống treo máy). Chọn nghỉ thì giờ nghỉ tăng theo số phiên trong chuỗi (restPerSession phút mỗi phiên). Mỗi phiên
-// nối chuỗi được thưởng chuyên cần (server tự đếm chuỗi theo giờ bắt đầu/kết thúc).
+// (chống treo máy). Giờ nghỉ tăng theo số phút vừa học liền; nghỉ đúng giờ vẫn giữ chuỗi, quá giờ mới tính chuỗi mới.
+// Thưởng chuyên cần theo mốc rules.milestoneMinutes phút cộng dồn trong chuỗi, không theo số phiên (server tự đếm chuỗi
+// theo giờ bắt đầu/kết thúc, trả về trong `chain` của phiên).
 // Trong một phiên, cứ rules.checkInEveryMinutes phút hỏi "Bạn còn đang học chứ?"; không trả lời trong
 // rules.checkInGraceMinutes phút thì tự tạm dừng. Tạm dừng/tiếp tục/xác nhận đều gửi lên server.
 // tasks: nhiệm vụ chưa xong có thể gắn vào phiên; onSessionFinished(kết quả) báo cho trang cha khi phiên kết thúc.
@@ -77,8 +89,8 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   const { settings, updateSettings, setUser, user } = useAuth();
   // Tài khoản demo thời gian ảo: đồng hồ phiên/nghỉ trôi nhanh `scale` lần (1 giây thật = 1 phút ảo khi 60)
   const scale = user?.timeScale ?? 1;
-  const SESSIONS_BEFORE_LONG = settings.sessionsBeforeLongBreak;
-  const [durs, setDurs] = useState(() => toDurations(settings));
+  const [durs, setDurs] = useState(() => toDurations(settings.focusMinutes));
+  const SESSIONS_BEFORE_LONG = durs.sessionsBeforeLong;
   const [taskId, setTaskIdState] = useState('');
   const taskRef = useRef(''); // nhiệm vụ hiện tại (ref để phiên tự nối tiếp luôn dùng lựa chọn mới nhất)
   const setTaskId = (v) => {
@@ -103,14 +115,15 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   const promptDeadline = useRef(0);
   const lastActive = useRef(0); // lần xác nhận còn học gần nhất (giờ máy)
   const skipping = useRef(false); // bấm Bỏ qua: kết thúc phiên và nghỉ luôn
-  const [chain, setChain] = useState(0);
-  const [lastUnits, setLastUnits] = useState(1); // số phiên chuẩn của phiên vừa xong
-  // ↑ số phiên liên tiếp của chuỗi hiện tại (server đếm)
+  const [chain, setChain] = useState(NO_CHAIN); // đang chạy phiên thì chain.minutes là số phút của các phiên trước
+  const [keepUntil, setKeepUntil] = useState(0); // nghỉ tới lúc này (giờ máy) thì vẫn giữ chuỗi; 0 = đang học
+  const [planned, setPlanned] = useState(0); // số phút dự kiến của phiên đang chạy
   const [restMin, setRestMin] = useState(0); // giờ nghỉ đang áp (tăng theo chuỗi)
   // Bé thú cưng đang mang theo đồng hành cùng phiên học
   const [companion, setCompanion] = useState(null);
   const [cheer, setCheer] = useState(false);
   const [companionMsg, setCompanionMsg] = useState('');
+  const [reaction, setReaction] = useState(null); // { kind, n }: bé diễn phản ứng ăn mừng (petReactions.REACTIONS)
   const cheerTimer = useRef(null);
   const audio = useRef({ ctx: null });
   const rainAudio = useRef(null);
@@ -119,7 +132,9 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   function abandonSession() {
     const id = sessionId.current;
     sessionId.current = null;
-    if (id) cancelSession(id).catch(() => {});
+    if (!id) return;
+    setChain(NO_CHAIN); // phiên sau bắt đầu thì server báo lại chuỗi còn nối hay không
+    cancelSession(id).catch(() => {});
   }
 
   function switchMode(m, d = durs) {
@@ -127,7 +142,6 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     setRunning(false);
     setPrompt(null);
     setRestMin(0);
-    if (m === 'focus') setChain(0);
     setMode(m);
     setLeft(d[m] * 60);
   }
@@ -143,13 +157,44 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   };
 
   // Mở một phiên tập trung mới trên server và chạy đồng hồ (dùng cho Bắt đầu và học tiếp trong chuỗi)
+  const trackSession = (session) => {
+    sessionId.current = session.id;
+    setPlanned(session.plannedMinutes);
+    setChain(session.chain ?? NO_CHAIN);
+    setKeepUntil(0);
+    if (session.rules) setRules((r) => ({ ...r, ...session.rules }));
+  };
+  // Nối vào phiên đang chạy trên server (tải lại trang, hoặc phiên mở ở tab khác)
+  const restoreSession = (session) => {
+    trackSession(session);
+    if (session.taskId) setTaskId(String(session.taskId));
+    lastActive.current = session.paused ? Date.now() : parseServerTime(session.lastActiveAt).getTime();
+    setMode('focus');
+    setLeft(Math.max(0, session.plannedMinutes * 60 - session.countedSeconds));
+    setRunning(!session.paused);
+  };
   const beginFocus = async () => {
     try {
       const session = await startSession({ plannedMinutes: durs.focus, ...(taskRef.current && { taskId: Number(taskRef.current) }) });
-      sessionId.current = session.id;
-      if (session.rules) setRules((r) => ({ ...r, ...session.rules }));
+      trackSession(session);
     } catch (err) {
-      setNote(errorMessage(err));
+      // nhiệm vụ đang chọn vừa xong hoặc mục tiêu đã lưu trữ (danh sách ở client cũ hơn server): học tự do thay vì đứng yên
+      if (err.response?.status === 400 && taskRef.current) {
+        setTaskId('');
+        setNote(`${errorMessage(err)}. Phiên này tính là học tự do.`);
+        return beginFocus();
+      }
+      setPrompt(null); // không để kẹt ở lời nhắc "0 giây"
+      setMode('focus');
+      setLeft(durs.focus * 60);
+      // Đã có phiên đang chạy (mở ở tab hoặc máy khác): nối vào phiên đó thay vì báo lỗi rồi đứng yên
+      const running = err.response?.status === 409 ? await getCurrentSession().catch(() => null) : null;
+      if (running) {
+        restoreSession(running);
+        setNote('Bạn đang có một phiên học mở ở tab khác nên mình nối tiếp phiên đó.');
+        return true;
+      }
+      setNote(`${errorMessage(err)}. Bấm Bắt đầu để thử lại.`);
       return false;
     }
     setMode('focus');
@@ -172,16 +217,19 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
         res.counted
           ? [
               `Đã ghi nhận phiên ${res.actualMinutes} phút`,
-              res.chainBonus ? `🔥 chuyên cần (phiên liên tiếp thứ ${res.chain}): +${res.chainBonus.coins} xu${res.chainBonus.water ? ` +${res.chainBonus.water}💧` : ''}` : null,
+              res.milestones.coins ? `🔥 chuyên cần (chuỗi ${res.chain.minutes} phút): ${bonusText(res.milestones)}` : null,
               res.deepFocus ? `${res.deepFocus.label}: +${res.deepFocus.coins} xu` : null,
               res.water?.gained ? `+${res.water.gained}💧 nước tưới cây (${res.water.amount}/${res.water.capacity})` : null,
               res.pet?.levelUp ? `thú cưng lên cấp ${res.pet.level}` : null,
+              res.hunger ? `bé đói (độ no ${res.hunger.satiety}) nên chỉ nhận ${Math.round(res.hunger.rate * 100)}% thưởng (−${res.hunger.lostXp} XP, −${res.hunger.lostCoins} xu)` : null,
             ].filter(Boolean).join(' · ')
           : `Phiên chỉ ${res.actualMinutes} phút nên không được tính`,
       );
       onSessionFinished?.(res);
       if (res.counted) celebrate(res);
-      setDone((d) => d + (res.counted ? res.units ?? 1 : 0)); // phiên dài = nhiều phiên chuẩn
+      setDone((d) => d + (res.counted ? 1 : 0));
+      setChain(res.counted ? res.chain : NO_CHAIN);
+      setKeepUntil(res.counted ? Date.now() + res.chain.keepSeconds * 1000 : 0);
       return res;
     } catch (err) {
       setNote(errorMessage(err));
@@ -189,19 +237,20 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     }
   };
 
-  // Vào giờ nghỉ: nghỉ dài theo chu kỳ, và nghỉ lâu hơn khi vừa học một chuỗi dài (restPerSession phút mỗi phiên)
-  // before/count: số phiên chuẩn trước và sau phiên vừa xong; vượt qua mốc mỗi SESSIONS_BEFORE_LONG phiên thì nghỉ dài
-  const goRest = (n = chain, count = done, before = count - 1) => {
-    const c = rules.chain;
-    const base = count > 0 && Math.floor(count / SESSIONS_BEFORE_LONG) > Math.floor(before / SESSIONS_BEFORE_LONG) ? 'long' : 'short';
-    const minutes = Math.max(durs[base], Math.min(c.maxRestMinutes, Math.max(durs.short, n * c.restPerSession)));
+  // Giờ nghỉ sau phiên thứ `count`: nghỉ dài theo chu kỳ, và nghỉ lâu hơn khi vừa học liền một mạch dài (server tính)
+  const restPlan = (ch, count) => {
+    const base = ch.sessions > 0 && count > 0 && count % SESSIONS_BEFORE_LONG === 0 ? 'long' : 'short';
+    return { base, minutes: Math.max(durs[base], ch.restMinutes) };
+  };
+  // Vào giờ nghỉ; chuỗi vẫn giữ nếu học lại trước keepUntil
+  const goRest = (ch = chain, count = done) => {
+    const { base, minutes } = restPlan(ch, count);
     setPrompt(null);
     setMode(base);
     setRestMin(minutes);
     setLeft(minutes * 60);
-    setChain(0);
     setRunning(true);
-    if (n >= 2) cheerWith(`Học liền ${n} phiên giỏi quá! Nghỉ ${minutes} phút cho khỏe nhé ☕`, 7000);
+    if (ch.runSessions >= 2) cheerWith(`Học liền ${ch.runMinutes} phút giỏi quá! Nghỉ ${minutes} phút cho khỏe nhé ☕`, 7000);
   };
 
   // Hết giờ phiên tập trung: ghi nhận ngay, rồi tự học tiếp (đầu chuỗi) hoặc hỏi xác nhận (từ phiên thứ confirmFrom)
@@ -209,34 +258,32 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     setRunning(false);
     if (settings.soundEnabled) chime();
     const res = await closeFocus();
-    const n = res?.counted ? res.chain ?? 1 : 0;
-    setLastUnits(res?.counted ? res.units ?? 1 : 1);
-    setChain(n);
     if (!res?.counted || skipping.current) {
       skipping.current = false;
-      return goRest(n, done + (res?.counted ? res.units ?? 1 : 0), done);
+      return res?.counted ? goRest(res.chain, done + 1) : goRest(NO_CHAIN);
     }
     // Nhiệm vụ vừa học đã đủ số phiên dự kiến: phiên nối tiếp tự chuyển sang nhiệm vụ còn thiếu kế tiếp (hết thì học tự do)
     const cur = tasks.find((t) => String(t.id) === taskRef.current);
-    if (cur && cur.estimated && cur.done + (res.units ?? 1) >= cur.estimated) {
+    if (cur && cur.estimated && cur.done + 1 >= cur.estimated) {
       const next = tasks.find((t) => t.id !== cur.id && (!t.estimated || t.done < t.estimated));
       setTaskId(next ? String(next.id) : '');
       const goalNote = res.autoCompleted?.goal ? ` 🎯 Mục tiêu "${res.autoCompleted.goal.title}" cũng đã hoàn thành!` : '';
       setNote((old) => `${old ? `${old} · ` : ''}✅ "${cur.title}" đã đủ ${cur.estimated} phiên, tự đánh dấu xong.${goalNote} Phiên sau: ${next ? `"${next.title}"` : 'học tự do'}`);
     }
     const c = rules.chain;
-    const nextBonus = chainBonusOf(c, n + 1);
+    const n = res.chain.runSessions; // số phiên học liền từ lần nghỉ gần nhất
+    const nextBonus = milestoneBonus(rules, res.chain.minutes, res.chain.minutes + durs.focus);
     if (n < c.confirmFrom) {
       promptDeadline.current = Date.now() + c.autoNextSeconds * 1000;
       setPromptLeft(c.autoNextSeconds);
       setPrompt('next');
       notify('Hết phiên rồi! 🎉', `Phiên kế tiếp tự bắt đầu sau ${c.autoNextSeconds} giây, bấm Nghỉ nếu muốn nghỉ`);
-      cheerWith(nextBonus ? `Học tiếp nhé! Phiên sau +${nextBonus.coins} xu chuyên cần 🔥` : 'Đang vào guồng, học tiếp cùng mình nhé! 💪', 9000);
+      cheerWith(nextBonus.coins ? `Học tiếp nhé! Phiên sau ${bonusText(nextBonus)} chuyên cần 🔥` : 'Đang vào guồng, học tiếp cùng mình nhé! 💪', 9000);
     } else {
       promptDeadline.current = Date.now() + c.confirmGraceSeconds * 1000;
       setPromptLeft(c.confirmGraceSeconds);
       setPrompt('confirm');
-      notify('⏰ Hết phiên! Bạn vẫn đang học chứ?', `Đã học liền ${n} phiên. Xác nhận trong ${c.confirmGraceSeconds} giây, nếu không phiên sẽ tạm dừng`, true);
+      notify('⏰ Hết phiên! Bạn vẫn đang học chứ?', `Đã học liền ${n} phiên. Xác nhận trong ${c.confirmGraceSeconds} giây, nếu không sẽ chuyển sang nghỉ`, true);
       cheerWith(`Đã ${n} phiên liền rồi! Bạn còn ở đây chứ? ✋`, 9000);
     }
   };
@@ -262,13 +309,32 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     setRunning(true);
   };
 
-  // Phiên hợp lệ xong: bé nhảy mừng và báo kỹ năng đã giúp gì, rồi nạp lại thú cưng (cấp, độ no vừa đổi)
+  // Bé diễn một thành tích: thành tích lớn nhất trong danh sách (lên cấp > mục tiêu > chuỗi ngày > nhiệm vụ...)
+  const showCheer = (list, fallback = null) => {
+    const top = topCheer(list);
+    const kind = top?.kind ?? (fallback ? 'session' : null);
+    if (!kind) return;
+    setReaction((r) => ({ kind, n: (r?.n ?? 0) + 1 }));
+    const text = top ? top.text.replaceAll('{name}', companion?.name ?? 'Bé') : fallback;
+    cheerWith(fallback && top ? `${text} · ${fallback}` : text, top ? 8000 : 6000);
+  };
+
+  // Phiên hợp lệ xong: bé ăn mừng (thành tích lớn thì diễn màn lớn) và báo kỹ năng đã giúp gì, rồi nạp lại thú cưng
   function celebrate(res) {
     const look = speciesLook(res.companion?.species);
     const helped = companionResult(res.companion);
-    cheerWith(helped ? `${look.perkName}: ${helped} cho bạn! 🎉` : 'Giỏi quá! 🎉');
+    showCheer(cheersFromSession(res), helped ? `${look.perkName}: ${helped} cho bạn! 🎉` : 'Giỏi quá! 🎉');
     getPet().then(setCompanion).catch(() => {});
   }
+
+  // Thành tích từ nơi khác trên trang (tự bấm xong nhiệm vụ/mục tiêu) và thành tích còn chờ: bé ăn mừng ngay
+  useEffect(() => {
+    if (!companion) return undefined;
+    const waiting = takeCheers();
+    if (waiting.length) showCheer(waiting);
+    return listenCheers((items) => showCheer(items));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companion?.id]);
 
   // Trả lời "vẫn đang học" giữa phiên
   const confirmStudying = async () => {
@@ -304,13 +370,7 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     getCurrentSession()
       .then((session) => {
         if (cancelled || !session) return;
-        sessionId.current = session.id;
-        if (session.taskId) setTaskId(String(session.taskId));
-        if (session.rules) setRules((r) => ({ ...r, ...session.rules }));
-        lastActive.current = session.paused ? Date.now() : parseServerTime(session.lastActiveAt).getTime();
-        setMode('focus');
-        setLeft(Math.max(0, session.plannedMinutes * 60 - session.countedSeconds));
-        setRunning(!session.paused);
+        restoreSession(session);
       })
       .catch(() => {});
     return () => {
@@ -340,7 +400,7 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, mode, prompt, rules]);
 
-  // Hết phiên: đếm ngược tự học tiếp ('next') hoặc chờ xác nhận ('confirm', hết giờ thì tạm dừng chuỗi)
+  // Hết phiên: đếm ngược tự học tiếp ('next') hoặc chờ xác nhận ('confirm', hết giờ thì thôi không mở phiên mới)
   useEffect(() => {
     if (prompt !== 'next' && prompt !== 'confirm') return undefined;
     const id = setInterval(() => {
@@ -350,15 +410,24 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
       clearInterval(id);
       if (prompt === 'next') beginFocus();
       else {
-        // không xác nhận kịp: đứt chuỗi (server cũng không nối chuỗi khi phiên mới bắt đầu quá thời gian chờ)
+        // không xác nhận kịp: coi như đang nghỉ, không mở phiên mới; quay lại trước keepUntil thì vẫn giữ chuỗi
         setPrompt('hold');
-        setChain(0);
-        notify('Chuỗi phiên đã đứt ⏸', 'Không thấy bạn xác nhận nên chuỗi học liên tiếp đã dừng');
+        notify('Đã tạm dừng ⏸', 'Không thấy bạn xác nhận nên chưa mở phiên mới. Quay lại sớm để giữ chuỗi nhé');
       }
     }, 250);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prompt]);
+
+  // Nghỉ quá giờ cho phép thì đứt chuỗi (server cũng tính chuỗi mới)
+  useEffect(() => {
+    if (!keepUntil) return undefined;
+    const id = setTimeout(() => {
+      setKeepUntil(0);
+      setChain(NO_CHAIN);
+    }, Math.max(0, keepUntil - Date.now()));
+    return () => clearTimeout(id);
+  }, [keepUntil]);
 
   // Hết giờ nghỉ: chuông báo thức kêu ngay rồi lặp 8 giây một lần trong 1 phút đầu, tiêu đề tab nhấp nháy, rung;
   // ngừng khi người học bấm Học tiếp / Nghỉ thêm
@@ -442,23 +511,21 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   );
 
   // Sửa số phút trong ô nhập (chỉ cập nhật tạm); lưu vào cài đặt khi rời khỏi ô
-  const changeDuration = (m, raw) => {
-    const v = Math.max(0, Math.round(Number(raw) || 0));
-    setDurs((d) => ({ ...d, [m]: v }));
-  };
-  const commitDuration = async (m, min, max) => {
-    const v = Math.min(max, Math.max(min, durs[m] || settings[SETTING_KEY[m]]));
-    setDurs((d) => ({ ...d, [m]: v }));
-    if (v !== settings[SETTING_KEY[m]]) {
+  const changeFocus = (raw) => setDurs(toDurations(Math.max(0, Math.round(Number(raw) || 0))));
+  const commitFocus = async () => {
+    const v = Math.min(FOCUS_RANGE.max, Math.max(FOCUS_RANGE.min, durs.focus || settings.focusMinutes));
+    const next = toDurations(v);
+    setDurs(next);
+    if (v !== settings.focusMinutes) {
       try {
-        await updateSettings({ [SETTING_KEY[m]]: v });
+        await updateSettings({ focusMinutes: v });
       } catch (err) {
-        setDurs(toDurations(settings));
+        setDurs(toDurations(settings.focusMinutes));
         setNote(errorMessage(err));
         return;
       }
     }
-    if (m === mode && !running) setLeft(v * 60);
+    if (!running && !sessionId.current) setLeft(next[mode] * 60);
   };
 
   // AudioContext chỉ dùng cho tiếng chuông; khởi tạo sau khi người dùng bấm
@@ -615,12 +682,24 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
   const untilLong = SESSIONS_BEFORE_LONG - (done % SESSIONS_BEFORE_LONG);
   const fresh = left === durs[mode] * 60;
   const c = rules.chain;
-  const nextChainBonus = chainBonusOf(c, chain + 1);
-  const restCalc = Math.min(c.maxRestMinutes, Math.max(durs.short, chain * c.restPerSession));
+  const inSession = mode === 'focus' && Boolean(sessionId.current);
+  // Số phút đã học trong chuỗi tới lúc này, và mốc thưởng kế tiếp
+  const studied = chain.minutes + (inSession ? Math.max(0, planned - left / 60) : 0);
+  const milestone = rules.milestoneMinutes;
+  const toMilestone = Math.ceil(milestone - (studied % milestone));
+  const milestoneGift = [bonusText(milestoneBonus(rules, studied, studied + toMilestone)), `+${SATIETY.perMilestone} độ no`].filter(Boolean).join(' ');
+  const nextBonus = milestoneBonus(rules, chain.minutes, chain.minutes + durs.focus); // thưởng nếu học thêm một phiên
+  const restCalc = restPlan(chain, done).minutes;
+  const keepTime = keepUntil
+    ? new Date(keepUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', ...(scale > 1 && { second: '2-digit' }) })
+    : '';
+  const holdText = keepTime
+    ? `Không thấy bạn xác nhận nên chưa mở phiên mới. Học tiếp trước ${keepTime} để giữ chuỗi ${chain.minutes} phút.`
+    : 'Đã nghỉ quá lâu nên chuỗi đã đứt. Học tiếp sẽ bắt đầu chuỗi mới.';
   const status =
     mode === 'focus'
-      ? chain > 0 && running
-        ? `🔥 Phiên liên tiếp thứ ${chain + 1}`
+      ? inSession && chain.sessions > 1
+        ? `🔥 Phiên thứ ${chain.sessions} của chuỗi`
         : `Phiên ${done + 1} · nghỉ dài sau ${untilLong} phiên`
       : `${LABEL[mode]}${restMin ? ` ${restMin} phút` : ''} · ${done} phiên đã xong`;
 
@@ -636,7 +715,7 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,transparent_55%,rgb(5_6_14/0.55)_100%)]" />
       {companion && (
         <Suspense fallback={null}>
-          <PetCompanion pet={companion} studying={running && mode === 'focus'} cheer={cheer} message={companionMsg} rain={fx.rain} />
+          <PetCompanion pet={companion} studying={running && mode === 'focus'} cheer={cheer} react={reaction} message={companionMsg} rain={fx.rain} />
         </Suspense>
       )}
 
@@ -675,9 +754,9 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
           <div role="alertdialog" aria-live="assertive" className="grid gap-2 rounded-xl border border-[color:var(--studio-lantern)] bg-black/45 p-3 text-center">
             {prompt === 'next' && (
               <>
-                <p className="text-sm font-extrabold text-[color:var(--studio-lantern)]">🎉 Xong {lastUnits > 1 ? `phiên ${chain - lastUnits + 1}-${chain}` : `phiên ${chain}`}! Phiên kế tiếp bắt đầu sau {promptLeft} giây</p>
+                <p className="text-sm font-extrabold text-[color:var(--studio-lantern)]">🎉 Xong phiên {chain.sessions}! Phiên kế tiếp bắt đầu sau {promptLeft} giây</p>
                 <p className="text-[11px] text-[color:var(--studio-dim)]">
-                  Đang chăm chú thì cứ học tiếp{nextChainBonus ? `: phiên liên tiếp được +${nextChainBonus.coins} xu chuyên cần` : ''}. Muốn nghỉ thì bấm Nghỉ.
+                  Đang chăm chú thì cứ học tiếp{nextBonus.coins ? `: phiên sau được ${bonusText(nextBonus)} chuyên cần` : ''}. Muốn nghỉ thì bấm Nghỉ, nghỉ đúng giờ vẫn giữ chuỗi.
                 </p>
                 <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
                   <div className="h-full bg-[color:var(--studio-lantern)] transition-all" style={{ width: `${(promptLeft / c.autoNextSeconds) * 100}%` }} />
@@ -695,16 +774,16 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
             {(prompt === 'confirm' || prompt === 'hold') && (
               <>
                 <p className="text-sm font-extrabold text-[color:var(--studio-lantern)]">
-                  {prompt === 'confirm' ? `✋ Đã học liền ${chain} phiên! Bạn vẫn đang học chứ?` : '💔 Chuỗi phiên đã đứt'}
+                  {prompt === 'confirm' ? `✋ Đã học liền ${chain.runSessions} phiên! Bạn vẫn đang học chứ?` : '⏸ Đang tạm nghỉ'}
                 </p>
                 <p className="text-[11px] text-[color:var(--studio-dim)]">
                   {prompt === 'confirm'
-                    ? `Bấm "Vẫn đang học" trong ${promptLeft} giây để mở phiên mới${nextChainBonus ? ` (+${nextChainBonus.coins} xu${nextChainBonus.water ? ` +${nextChainBonus.water}💧` : ''} chuyên cần)` : ''}, không thì phiên tạm dừng.`
-                    : 'Không xác nhận kịp nên chuỗi phiên liên tiếp đã đứt. Quay lại thì bắt đầu chuỗi mới hoặc nghỉ ngơi.'}
+                    ? `Bấm "Vẫn đang học" trong ${promptLeft} giây để mở phiên mới${nextBonus.coins ? ` (${bonusText(nextBonus)} chuyên cần)` : ''}, không thì chuyển sang nghỉ.`
+                    : holdText}
                 </p>
                 <div className="flex gap-2">
                   <button type="button" className="studio-btn is-primary flex-1" onClick={beginFocus}>
-                    {prompt === 'confirm' ? 'Vẫn đang học' : 'Bắt đầu chuỗi mới'}
+                    {prompt === 'confirm' ? 'Vẫn đang học' : 'Học tiếp'}
                   </button>
                   <button type="button" className="studio-btn flex-1" onClick={() => goRest()}>
                     ☕ Dừng, nghỉ {restCalc} phút
@@ -780,6 +859,20 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
           </span>
         </div>
 
+        {/* Tiến độ tới mốc thưởng kế tiếp: tính theo phút cộng dồn của cả chuỗi, không theo số phiên */}
+        {(inSession || chain.sessions > 0) && (
+          <div className="grid gap-1 text-[11px] font-bold text-[color:var(--studio-dim)]">
+            <p className="flex justify-between gap-2">
+              <span>🔥 Chuỗi {Math.floor(studied)} phút</span>
+              <span className="text-[color:var(--studio-lantern)]">còn {toMilestone} phút: {milestoneGift}</span>
+            </p>
+            <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
+              <div className="h-full rounded-full bg-[color:var(--studio-lantern)]" style={{ width: `${((studied % milestone) / milestone) * 100}%` }} />
+            </div>
+            {!inSession && keepTime && <p>Học tiếp trước {keepTime} để giữ chuỗi.</p>}
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Hiệu ứng">
           <button type="button" className="studio-chip" aria-pressed={fx.rain} onClick={() => toggleFx('rain')}>
             Mưa
@@ -803,26 +896,23 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
 
         <details className="text-xs text-[color:var(--studio-dim)]">
           <summary className="cursor-pointer list-none">Thời lượng (phút)</summary>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {[
-              ['focus', 5, 120],
-              ['short', 1, 30],
-              ['long', 5, 60],
-            ].map(([key, min, max]) => (
-              <label key={key} className="grid gap-1">
-                {LABEL[key]}
-                <input
-                  type="number"
-                  min={min}
-                  max={max}
-                  className="studio-input !px-2 !py-1.5 tabular-nums"
-                  value={durs[key] || ''}
-                  disabled={running || (key === 'focus' && Boolean(sessionId.current))}
-                  onChange={(e) => changeDuration(key, e.target.value)}
-                  onBlur={() => commitDuration(key, min, max)}
-                />
-              </label>
-            ))}
+          <div className="mt-2 flex items-end gap-3">
+            <label className="grid w-24 shrink-0 gap-1">
+              {LABEL.focus}
+              <input
+                type="number"
+                min={FOCUS_RANGE.min}
+                max={FOCUS_RANGE.max}
+                className="studio-input !px-2 !py-1.5 tabular-nums"
+                value={durs.focus || ''}
+                disabled={running || Boolean(sessionId.current)}
+                onChange={(e) => changeFocus(e.target.value)}
+                onBlur={commitFocus}
+              />
+            </label>
+            <p>
+              Tự tính giờ nghỉ: ngắn {durs.short} phút, dài {durs.long} phút sau {durs.sessionsBeforeLong} phiên.
+            </p>
           </div>
         </details>
       </section>
@@ -844,12 +934,15 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
       {/* Hết phiên thứ 3+: lớp phủ toàn màn hình (hiện cả khi ẩn bảng hay cuộn trang), viền nhấp nháy, đếm ngược lớn */}
       {prompt === 'restEnd' && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" role="alertdialog" aria-modal="true" aria-label="Hết giờ nghỉ">
-          <div className="relative w-full max-w-md rounded-3xl border-4 border-sky-500 bg-ink-900 p-6 text-center text-white">
+          <div className="relative w-full max-w-md rounded-3xl border-4 border-sky-500 bg-ink-900 p-6 text-center text-fg">
             {/* chỉ vầng sáng quanh viền nhấp nháy, nội dung bảng luôn rõ */}
             <span className="pointer-events-none absolute -inset-1 animate-pulse rounded-3xl shadow-[0_0_60px_rgba(28,176,246,0.75)] [animation-duration:1.2s]" aria-hidden="true" />
             <p className="text-6xl leading-none">☕</p>
             <h2 className="mt-3 text-2xl font-black">Hết giờ nghỉ rồi!</h2>
             <p className="mt-1 font-bold text-ink-200">Bạn đã nghỉ {restMin || durs.short} phút. Sẵn sàng học phiên {durs.focus} phút tiếp theo chưa?</p>
+            <p className="mt-2 text-sm font-extrabold text-gold-500">
+              {keepTime ? `🔥 Học tiếp trước ${keepTime} để giữ chuỗi ${chain.minutes} phút` : 'Đã nghỉ quá giờ, học tiếp sẽ bắt đầu chuỗi mới'}
+            </p>
             <div className="mt-5 grid gap-2 sm:grid-cols-2">
               <button
                 type="button"
@@ -876,35 +969,35 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
       {(prompt === 'confirm' || prompt === 'hold') && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" role="alertdialog" aria-modal="true" aria-label="Xác nhận còn đang học">
           <div
-            className={`relative w-full max-w-md rounded-3xl border-4 bg-ink-900 p-6 text-center text-white shadow-2xl ${prompt === 'confirm' ? 'border-gold-500' : 'border-white/30'}`}
+            className={`relative w-full max-w-md rounded-3xl border-4 bg-ink-900 p-6 text-center text-fg shadow-2xl ${prompt === 'confirm' ? 'border-gold-500' : 'border-white/30'}`}
           >
             {prompt === 'confirm' && (
               <span className="pointer-events-none absolute -inset-1 animate-pulse rounded-3xl shadow-[0_0_60px_rgba(255,200,0,0.8)] [animation-duration:0.9s]" aria-hidden="true" />
             )}
             <p className="text-6xl leading-none">{prompt === 'confirm' ? '⏰' : '⏸'}</p>
-            <h2 className="mt-3 text-2xl font-black">{prompt === 'confirm' ? 'Hết giờ phiên học!' : 'Chuỗi phiên đã đứt'}</h2>
+            <h2 className="mt-3 text-2xl font-black">{prompt === 'confirm' ? 'Hết giờ phiên học!' : 'Đang tạm nghỉ'}</h2>
             <p className="mt-1 font-bold text-ink-200">
               {prompt === 'confirm'
-                ? `Bạn đã học liền ${chain} phiên. Bạn vẫn đang ngồi học chứ?`
-                : 'Không thấy bạn xác nhận kịp nên chuỗi học liên tiếp đã dừng và mất thưởng chuyên cần (tránh tính giờ khi treo máy). Bắt đầu lại từ phiên 1 nhé.'}
+                ? `Bạn đã học liền ${chain.runSessions} phiên. Bạn vẫn đang ngồi học chứ?`
+                : holdText}
             </p>
             {prompt === 'confirm' && (
               <>
                 <p className={`mt-4 text-6xl font-black tabular-nums ${promptLeft <= 10 ? 'text-berry-500' : 'text-gold-500'}`}>{promptLeft}</p>
-                <p className="text-xs font-bold text-ink-400">giây nữa sẽ tạm dừng và <span className="text-berry-500">đứt chuỗi {chain} phiên</span></p>
+                <p className="text-xs font-bold text-ink-400">giây nữa sẽ chuyển sang nghỉ, không mở phiên mới</p>
                 <div className="mx-auto mt-2 h-2 max-w-xs overflow-hidden rounded-full bg-white/15">
                   <div className={`h-full transition-all ${promptLeft <= 10 ? 'bg-berry-500' : 'bg-gold-500'}`} style={{ width: `${(promptLeft / c.confirmGraceSeconds) * 100}%` }} />
                 </div>
-                {nextChainBonus && (
+                {nextBonus.coins > 0 && (
                   <p className="mt-3 text-sm font-extrabold text-grass-500">
-                    Học tiếp được +{nextChainBonus.coins} xu{nextChainBonus.water ? ` +${nextChainBonus.water}💧` : ''} chuyên cần 🔥
+                    Học tiếp được {bonusText(nextBonus)} chuyên cần 🔥
                   </p>
                 )}
               </>
             )}
             <div className="mt-5 grid gap-2 sm:grid-cols-2">
               <button type="button" autoFocus className="btn btn-green text-base" onClick={beginFocus}>
-                {prompt === 'confirm' ? '✋ Vẫn đang học' : '▶ Bắt đầu chuỗi mới'}
+                {prompt === 'confirm' ? '✋ Vẫn đang học' : '▶ Học tiếp'}
               </button>
               <button type="button" className="btn btn-ghost text-base" onClick={() => goRest()}>
                 ☕ Dừng, nghỉ {restCalc} phút
@@ -914,9 +1007,14 @@ export default function PomodoroTimer({ expanded = false, onToggleExpand, tasks 
         </div>
       )}
 
+      {/* Góc dưới bên trái: góc phải là chỗ bé đồng hành đứng (PetCompanion), đặt đó sẽ bị bé che mất */}
       {hidden && (
-        <button type="button" className={`studio-btn absolute ${expanded ? 'bottom-24' : 'bottom-4'} right-4 opacity-60 hover:opacity-100`} onClick={() => setHidden(false)}>
-          Hiện bộ đếm
+        <button
+          type="button"
+          className={`absolute ${expanded ? 'bottom-24' : 'bottom-4'} left-4 z-[2] flex items-center gap-1.5 rounded-full border border-[color:var(--studio-lantern)]/70 bg-black/60 px-4 py-2 text-[13px] font-bold text-[color:var(--studio-lantern)] shadow-lg transition hover:bg-black/75 active:translate-y-0.5`}
+          onClick={() => setHidden(false)}
+        >
+          Hiện bảng
         </button>
       )}
     </div>

@@ -26,7 +26,8 @@ const pending = {};
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending[m.id]) pending[m.id](m); };
 const send = (method, params = {}) => new Promise((r) => { pending[++id] = r; ws.send(JSON.stringify({ id, method, params })); });
 
-const script = readFileSync(join(here, 'adgen.js'), 'utf8');
+const appName = JSON.parse(readFileSync(join(here, '../../brand.json'), 'utf8')).name;
+const script = `var APP_NAME = ${JSON.stringify(appName)};` + readFileSync(join(here, 'adgen.js'), 'utf8');
 for (const kind of ['books', 'stationery']) {
   // returnByValue để nhận chuỗi base64 thay vì tham chiếu đối tượng
   const r = await send('Runtime.evaluate', { expression: `${script}; makeAd(${JSON.stringify(kind)})`, awaitPromise: true, returnByValue: true, timeout: 60000 });

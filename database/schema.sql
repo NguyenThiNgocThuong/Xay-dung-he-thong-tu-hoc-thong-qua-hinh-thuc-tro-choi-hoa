@@ -131,7 +131,7 @@ CREATE TABLE study_sessions (
 CREATE TABLE rewards (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id     INT UNSIGNED NOT NULL,
-  source_type ENUM('session', 'task', 'goal', 'streak', 'level_up', 'pet_milestone', 'harvest', 'ad', 'event') NOT NULL,
+  source_type ENUM('session', 'task', 'goal', 'streak', 'level_up', 'pet_milestone', 'harvest', 'ad', 'event', 'market') NOT NULL,
   source_id   INT UNSIGNED NOT NULL,
   xp          INT UNSIGNED NOT NULL DEFAULT 0,
   coins       INT UNSIGNED NOT NULL DEFAULT 0,
@@ -253,11 +253,12 @@ CREATE TABLE purchases (
 --     mỗi chỗ một chậu; đặt thì trừ khỏi kho đồ, cất thì trả lại kho
 -- -------------------------------------------------------------
 CREATE TABLE pet_decors (
+  id        INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id   INT UNSIGNED NOT NULL,
   spot      TINYINT UNSIGNED NOT NULL,
   item_id   INT UNSIGNED NOT NULL,
   placed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (user_id, spot),
+  UNIQUE KEY uq_petdecor_spot (user_id, spot),
   CONSTRAINT fk_petdecors_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_petdecors_item FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
@@ -265,11 +266,12 @@ CREATE TABLE pet_decors (
 -- 18. Công trình sân thú cưng (Đợt 3): mẫu nhà / giếng / đài nước đang dùng (khóa trong pet.landmarks.slots của config);
 -- chưa có dòng = mẫu gốc miễn phí; mẫu khác phải sở hữu vật phẩm pet_landmark tương ứng
 CREATE TABLE pet_landmarks (
+  id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id    INT UNSIGNED NOT NULL,
   slot       VARCHAR(20) NOT NULL,
   variant    VARCHAR(30) NOT NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (user_id, slot),
+  UNIQUE KEY uq_plandmark_slot (user_id, slot),
   CONSTRAINT fk_plandmark_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
@@ -347,6 +349,9 @@ CREATE TABLE topups (
   amount_vnd INT UNSIGNED NOT NULL,                -- chép từ gói lúc tạo (gói đổi giá sau không ảnh hưởng)
   coins      INT UNSIGNED NOT NULL,                -- xu nhận được (gồm xu tặng thêm)
   status     ENUM('pending', 'paid', 'cancelled', 'refunded') NOT NULL DEFAULT 'pending',
+  method     ENUM('demo', 'momo', 'zalopay') NOT NULL DEFAULT 'demo', -- giả lập bấm xác nhận / cổng sandbox
+  pay_url    VARCHAR(500) NULL,                    -- trang thanh toán của cổng cho giao dịch đang chờ
+  gateway_trans_id VARCHAR(50) NULL,               -- mã giao dịch phía cổng khi đã thanh toán
   note       VARCHAR(255) NULL,                    -- ghi chú của admin (xác nhận tay, hoàn tiền...)
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   paid_at    DATETIME NULL,
@@ -370,4 +375,57 @@ CREATE TABLE gift_events (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_gift_events_item FOREIGN KEY (item_id) REFERENCES items(id),
   CONSTRAINT fk_gift_events_admin FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- -------------------------------------------------------------
+-- 24. Chợ nông sản: mỗi lần bán nông sản lấy xu (xu ghi rewards loại market, source_id = id)
+-- -------------------------------------------------------------
+CREATE TABLE produce_sales (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id     INT UNSIGNED NOT NULL,
+  item_id     INT UNSIGNED NOT NULL,                 -- nông sản đã bán (loại produce)
+  quantity    SMALLINT UNSIGNED NOT NULL,
+  unit_price  INT UNSIGNED NOT NULL,                 -- giá mỗi món lúc bán
+  total_coins INT UNSIGNED NOT NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_produce_sales_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_produce_sales_item FOREIGN KEY (item_id) REFERENCES items(id),
+  INDEX idx_produce_sales_user_created (user_id, created_at)
+) ENGINE=InnoDB;
+
+-- -------------------------------------------------------------
+-- 25. Liên hệ thuê quảng cáo: đối tác gửi từ trang công khai /advertise, admin theo dõi trạng thái
+-- -------------------------------------------------------------
+CREATE TABLE ad_inquiries (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  company       VARCHAR(150) NOT NULL,
+  contact_name  VARCHAR(100) NOT NULL,
+  email         VARCHAR(150) NOT NULL,
+  phone         VARCHAR(20)  NULL,
+  budget        VARCHAR(20)  NULL,                    -- khóa trong contact.budgets của gamification.config.js
+  message       TEXT NOT NULL,
+  status        ENUM('new','contacted','closed') NOT NULL DEFAULT 'new',
+  admin_note    VARCHAR(500) NULL,
+  ip            VARCHAR(45) NULL,                     -- chỉ dùng để giới hạn số lần gửi
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_ad_inquiries_status (status, created_at),
+  INDEX idx_ad_inquiries_email (email, created_at),
+  INDEX idx_ad_inquiries_ip (ip, created_at)
+) ENGINE=InnoDB;
+
+-- -------------------------------------------------------------
+-- 26. Thư trả lời yêu cầu thuê quảng cáo: admin gửi email cho đối tác ngay trong trang quản trị, mỗi thư một dòng
+-- -------------------------------------------------------------
+CREATE TABLE ad_inquiry_replies (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  inquiry_id  INT UNSIGNED NOT NULL,
+  admin_id    INT UNSIGNED NULL,                    -- admin đã gửi (xóa tài khoản admin thì giữ thư, để NULL)
+  to_email    VARCHAR(150) NOT NULL,                -- địa chỉ đã gửi tới (đối tác có thể đổi email sau)
+  subject     VARCHAR(200) NOT NULL,
+  body        TEXT NOT NULL,
+  sent_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_inquiry_replies_inquiry FOREIGN KEY (inquiry_id) REFERENCES ad_inquiries(id) ON DELETE CASCADE,
+  CONSTRAINT fk_inquiry_replies_admin FOREIGN KEY (admin_id) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_inquiry_replies_inquiry (inquiry_id, sent_at)
 ) ENGINE=InnoDB;

@@ -233,7 +233,7 @@ export function createPuppy() {
     const tint = new THREE.Color(MOOD_TINT[mood] ?? 0xffffff);
     M.fur.color.setHex(FUR_ROOT).multiply(tint);
     furLayers.forEach((m) => m.color.copy(tint));
-    tear.visible = mood === 'sad';
+    tear.visible = false; // khóc vẽ ở Pet.jsx (Tears, nước mắt cả hai mắt)
   }
   // Tỉ lệ đầu/mắt/tai/đuôi/lông theo giai đoạn (stageLook.js); cún con tai còn cụp mềm, lớn dần mới dựng hẳn
   function setStage(stage) {
@@ -382,5 +382,5 @@ export function createPuppy() {
     else hop();
   };
 
-  return { root, head, update, setMood, setStage, hop, wave, give, play, dispose };
+  return { root, head, eyes, update, setMood, setStage, hop, wave, give, play, dispose };
 }

@@ -8,12 +8,27 @@ import bcrypt from 'bcryptjs';
 import pool, { withTransaction } from '../config/db.js';
 import env from '../config/env.js';
 import ApiError from '../utils/ApiError.js';
-import { signAccessToken, signResetToken, signVerifyToken, verifyToken } from '../utils/tokens.js';
+import { checkVerifyCode, signAccessToken, signResetToken, verifyCode, verifyToken } from '../utils/tokens.js';
 import { validate } from '../utils/validate.js';
 import { getProfile } from '../services/user.service.js';
 import { createPet } from '../services/pet.service.js';
 import config from '../config/gamification.config.js';
 import { sendResetPasswordEmail, sendVerificationEmail } from '../services/mail.service.js';
+import { createCounter } from '../utils/attempts.js';
+
+// Đếm lần đăng nhập sai theo email (chống dò mật khẩu) và số thư đã gửi cho mỗi email (chống gửi tràn)
+const loginFailures = createCounter(config.auth.loginLockMinutes * 60 * 1000);
+const codeFailures = createCounter(config.auth.loginLockMinutes * 60 * 1000); // nhập sai mã xác minh, theo id người dùng
+const mailsSent = createCounter(60 * 60 * 1000);
+const emailKey = (email) => String(email).trim().toLowerCase();
+
+// Email đã nhận đủ số thư trong giờ thì không gửi thêm; trả true nếu còn được gửi (và ghi nhận lần gửi này)
+function allowMail(email) {
+  const key = emailKey(email);
+  if (mailsSent.count(key) >= config.auth.maxMailsPerHour) return false;
+  mailsSent.add(key);
+  return true;
+}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const rules = {
@@ -45,10 +60,11 @@ export async function register(req, res) {
   });
 
   // Tài khoản đã tạo xong nên gửi email lỗi thì không hủy đăng ký; người dùng gửi lại được ở trang Hồ sơ
-  const verificationToken = signVerifyToken({ id: userId });
+  const code = verifyCode({ id: userId, email }, config.auth.verifyCodeMinutes);
   let emailSent = true;
   try {
-    await sendVerificationEmail({ email, display_name: displayName }, verificationToken);
+    allowMail(email);
+    await sendVerificationEmail({ email, display_name: displayName }, code, config.auth.verifyCodeMinutes);
   } catch {
     emailSent = false;
   }
@@ -57,42 +73,61 @@ export async function register(req, res) {
     token: signAccessToken({ id: userId }),
     user: await getProfile(userId),
     emailSent: emailSent && env.mail.enabled,
-    ...exposeToken('verificationToken', verificationToken),
+    ...exposeToken('verificationCode', code),
   });
 }
 
 // POST /api/auth/login
 export async function login(req, res) {
   const { email, password } = validate(req.body, { email: rules.email, password: { ...rules.password, min: 1 } });
+  const key = emailKey(email);
+  if (loginFailures.count(key) >= config.auth.maxLoginFailures) {
+    const minutes = Math.max(1, Math.ceil(loginFailures.retryAfter(key) / 60));
+    throw new ApiError(429, `Bạn đã nhập sai mật khẩu quá ${config.auth.maxLoginFailures} lần. Thử lại sau ${minutes} phút hoặc dùng Quên mật khẩu.`);
+  }
   const [rows] = await pool.query('SELECT id, password_hash, status FROM users WHERE email = ?', [email]);
 
   const ok = rows.length > 0 && (await bcrypt.compare(password, rows[0].password_hash));
-  if (!ok) throw new ApiError(401, 'Email hoặc mật khẩu không đúng');
+  if (!ok) {
+    loginFailures.add(key);
+    throw new ApiError(401, 'Email hoặc mật khẩu không đúng');
+  }
+  loginFailures.reset(key);
   if (rows[0].status === 'locked') throw new ApiError(403, 'Tài khoản đã bị khóa');
 
   res.json({ token: signAccessToken(rows[0]), user: await getProfile(rows[0].id) });
 }
 
-// POST /api/auth/verify-email
+// POST /api/auth/verify-email { code } (đã đăng nhập) - nhập mã 6 chữ số gửi trong email
 export async function verifyEmail(req, res) {
-  const { token } = validate(req.body, { token: { type: 'string', label: 'Mã xác minh', required: true } });
-  const { sub } = verifyToken(token, 'verify');
+  const { code } = validate(req.body, { code: { type: 'string', label: 'Mã xác minh', required: true, pattern: /^\d{6}$/ } });
+  if (req.user.status !== 'pending') return res.json({ message: 'Email đã được xác minh', user: await getProfile(req.user.id) });
 
-  const [result] = await pool.query("UPDATE users SET status = 'active' WHERE id = ? AND status = 'pending'", [sub]);
-  if (result.affectedRows === 0) {
-    const [rows] = await pool.query('SELECT status FROM users WHERE id = ?', [sub]);
-    if (rows.length === 0) throw new ApiError(404, 'Tài khoản không tồn tại');
+  const key = String(req.user.id);
+  if (codeFailures.count(key) >= config.auth.maxCodeFailures) {
+    const minutes = Math.max(1, Math.ceil(codeFailures.retryAfter(key) / 60));
+    throw new ApiError(429, `Bạn đã nhập sai mã quá ${config.auth.maxCodeFailures} lần. Thử lại sau ${minutes} phút.`);
   }
-  res.json({ message: 'Đã xác minh email', user: await getProfile(sub) });
+  if (!checkVerifyCode(req.user, code, config.auth.verifyCodeMinutes)) {
+    codeFailures.add(key);
+    const left = config.auth.maxCodeFailures - codeFailures.count(key);
+    throw new ApiError(400, 'Dữ liệu không hợp lệ', {
+      code: left > 0 ? `Mã không đúng hoặc đã hết hạn (còn ${left} lần thử)` : 'Mã không đúng. Bạn đã hết lượt thử, hãy chờ rồi gửi lại mã mới.',
+    });
+  }
+  codeFailures.reset(key);
+  await pool.query("UPDATE users SET status = 'active' WHERE id = ? AND status = 'pending'", [req.user.id]);
+  res.json({ message: 'Đã xác minh email', user: await getProfile(req.user.id) });
 }
 
 // POST /api/auth/resend-verification (đã đăng nhập)
 export async function resendVerification(req, res) {
   if (req.user.status !== 'pending') throw new ApiError(409, 'Email đã được xác minh');
   const [[user]] = await pool.query('SELECT id, email, display_name FROM users WHERE id = ?', [req.user.id]);
-  const token = signVerifyToken(user);
-  await sendVerificationEmail(user, token);
-  res.json({ message: `Đã gửi lại email xác minh tới ${user.email}`, ...exposeToken('verificationToken', token) });
+  if (!allowMail(user.email)) throw new ApiError(429, 'Bạn đã yêu cầu gửi lại nhiều lần, hãy kiểm tra hộp thư (cả mục Thư rác) hoặc thử lại sau 1 giờ');
+  const code = verifyCode(user, config.auth.verifyCodeMinutes);
+  await sendVerificationEmail(user, code, config.auth.verifyCodeMinutes);
+  res.json({ message: `Đã gửi mã xác minh tới ${user.email}`, ...exposeToken('verificationCode', code) });
 }
 
 // POST /api/auth/forgot-password - luôn trả cùng một thông báo để không lộ email nào có tài khoản
@@ -101,7 +136,8 @@ export async function forgotPassword(req, res) {
   const [rows] = await pool.query("SELECT id, email, display_name, password_hash, status FROM users WHERE email = ?", [email]);
   let extra = {};
   // Tài khoản bị khóa thì không gửi, nhưng vẫn trả cùng thông báo
-  if (rows.length > 0 && rows[0].status !== 'locked') {
+  // quá số thư trong giờ thì lặng lẽ không gửi (vẫn trả cùng thông báo để không lộ email nào có tài khoản)
+  if (rows.length > 0 && rows[0].status !== 'locked' && allowMail(email)) {
     const token = signResetToken(rows[0]);
     await sendResetPasswordEmail(rows[0], token);
     extra = exposeToken('resetToken', token);
@@ -117,11 +153,12 @@ export async function resetPassword(req, res) {
   });
   const { sub, h } = verifyToken(token, 'reset');
 
-  const [rows] = await pool.query('SELECT id, password_hash FROM users WHERE id = ?', [sub]);
+  const [rows] = await pool.query('SELECT id, email, password_hash FROM users WHERE id = ?', [sub]);
   if (rows.length === 0 || rows[0].password_hash.slice(-10) !== h) {
     throw new ApiError(401, 'Liên kết không hợp lệ hoặc đã được sử dụng');
   }
   await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [await bcrypt.hash(password, 10), sub]);
+  loginFailures.reset(emailKey(rows[0].email)); // đặt lại xong thì đăng nhập được ngay
   res.json({ message: 'Đã đặt lại mật khẩu' });
 }
 

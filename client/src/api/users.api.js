@@ -8,3 +8,4 @@ export const getRewards = (limit = 20) => http.get('/users/me/rewards', { params
 
 // Tài khoản demo thời gian ảo: tua nhanh 1 ngày, trả hồ sơ mới
 export const demoSkipDay = () => http.post('/users/me/demo/skip-day').then((r) => r.data.user);
+export const demoRewindDay = () => http.post('/users/me/demo/rewind-day').then((r) => r.data.user);

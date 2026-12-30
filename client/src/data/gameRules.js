@@ -1,16 +1,16 @@
 // Nội dung bảng "Luật chơi" (nút ? cạnh tiêu đề trang Khu vườn và Thú cưng). Số liệu khớp
 // server/src/config/gamification.config.js (plant.*, pet.*); đổi luật thì sửa cả hai nơi.
-import { HARVEST, MOIST_HOURS, WATER } from './gardenRules.js';
-import { HOURS_PER_LEVEL, PET_MILESTONES, SATIETY } from './petMilestones.js';
+import { MOIST_HOURS, WATER } from './gardenRules.js';
+import { HOURS_PER_LEVEL, HUNGER_PENALTY, PET_MILESTONES, SATIETY, STAGE_MIN_LEVEL } from './petMilestones.js';
 
 export const GARDEN_RULES = [
   {
     icon: '💧',
     title: 'Lấy nước tưới',
     items: [
-      `Học Pomodoro: cứ ${WATER.minutesPerDrop} phút học được 1 giọt (tối đa ${WATER.maxPerSession} giọt mỗi phiên).`,
+      `Học Pomodoro: cứ ${WATER.minutesPerDrop} phút học được 1 giọt, phút lẻ dồn sang phiên sau trong cùng chuỗi.`,
       `Xong một nhiệm vụ +${WATER.taskDone} giọt, xong một mục tiêu +${WATER.goalDone} giọt (chỉ khi đã học phiên cho nhiệm vụ đó).`,
-      'Mang theo Cún Bông: thêm 2 giọt mỗi phiên. Học phiên dài từ 50 phút còn được thêm nước thưởng.',
+      'Mang theo Cún Bông: thêm 2 giọt mỗi 25 phút học. Học bền từ 75 phút trong một chuỗi còn được thêm nước chuyên cần.',
       'Bình chứa tối đa 30 giọt, đầy thì phần dư bị bỏ.',
     ],
   },
@@ -35,21 +35,31 @@ export const GARDEN_RULES = [
   },
   {
     icon: '🥀',
-    title: 'Khát nước và héo',
+    title: 'Khát nước, héo và chết',
     items: [
       '2 ngày không tưới: cây khát nước (chỉ cảnh báo).',
       '3 ngày không tưới: cây héo, ngừng lớn. Tưới một lần là hồi lại (lần đó không tính lớn).',
-      'Đang héo mà cứ thêm 3 ngày không tưới thì cây thụt lại một giai đoạn (không thấp hơn Nảy mầm).',
+      'Đang héo mà cứ thêm 3 ngày không tưới thì cây thụt lại một giai đoạn.',
+      'Đã thụt về Nảy mầm mà thêm 3 ngày nữa vẫn không tưới thì cây chết: không cứu được và mất luôn hạt giống.',
+      'Số ngày bỏ bê tới khi chết: Hạt và Nảy mầm 6, Cây non 9, Trưởng thành 12, Ra hoa 15.',
     ],
   },
   {
     icon: '🪙',
     title: 'Thu hoạch',
     items: [
-      `Cây ra hoa (không héo) thu hoạch được xu = giá hạt × ${HARVEST.coinRate} (ít nhất ${HARVEST.minCoins} xu).`,
+      'Cây ra hoa (không héo) thu hoạch được 1 nông sản cùng loại (bó hoa hồng, bó tulip, cành anh đào...) vào kho, đem ra Chợ bán lấy xu.',
       'Thu hoạch xong cây về giai đoạn Cây non để ra hoa tiếp, thu hoạch được nhiều lần.',
       'Mỗi lần thu hoạch còn được 1 chậu hoa cùng loại để trang trí sân thú cưng.',
       'Nhổ cây thì không được hoàn hạt.',
+    ],
+  },
+  {
+    icon: '🧺',
+    title: 'Chợ nông sản',
+    items: [
+      'Bấm Chợ để bán nông sản đã thu hoạch lấy xu. Mỗi loại nông sản có giá riêng, cây càng quý bán càng được nhiều xu.',
+      'Chọn số lượng muốn bán (hoặc Tất cả) rồi bấm Bán, xu cộng ngay vào tài khoản.',
     ],
   },
   {
@@ -77,8 +87,10 @@ export const PET_RULES = [
     icon: '🍽️',
     title: 'Độ no và tâm trạng',
     items: [
-      `Độ no tối đa 100, bé đang mang theo giảm ${SATIETY.lossPerDay} mỗi ngày; mỗi phiên học hợp lệ +${SATIETY.perSession}. Cho ăn đồ trong kho để tăng thêm.`,
+      `Độ no tối đa 100, bé đang mang theo giảm ${SATIETY.lossPerDay} mỗi ngày; cứ 25 phút học +${SATIETY.perMilestone}. Cho ăn đồ trong kho để tăng thêm.`,
+      `Bé còn non (Sơ sinh, Bé con) chỉ uống được sữa; từ cấp ${STAGE_MIN_LEVEL.teen} của bé (Thiếu niên) mới ăn được các món khác.`,
       `Dưới ${SATIETY.hungryBelow} độ no thì bé đói. 2 ngày không học thì bé buồn; vừa học hôm nay hoặc hôm qua thì bé vui.`,
+      `Bé mang theo đói thì bạn học kém hứng: độ no ${HUNGER_PENALTY.map((t) => `dưới ${t.below} chỉ nhận ${t.rate * 100}%`).join(', ')} XP và xu của phiên học. Cho bé ăn no để nhận đủ thưởng.`,
       `Bé ở nhà cũng đói dần nhưng chậm hơn (${SATIETY.homeLossPerDay} mỗi ngày) và không tụt dưới ${SATIETY.homeFloor}. Trong khay Cho ăn, chọn bé muốn cho ăn, kể cả bé đang ở nhà.`,
     ],
   },
@@ -88,7 +100,15 @@ export const PET_RULES = [
     items: [
       'Mở thêm bé theo cấp của bạn: Thỏ (cấp 1), Cún (cấp 3), Hamster (cấp 6), Mèo (cấp 9). Mỗi loài nuôi được một bé.',
       'Mỗi lúc mang theo một bé: bé học cùng bạn ở trang Mục tiêu và dùng kỹ năng riêng.',
-      'Kỹ năng: Thỏ +10% XP mỗi phiên · Cún +2 giọt nước mỗi phiên · Hamster +50% xu mỗi phiên · Mèo lớn nhanh hơn 50%.',
+      'Kỹ năng: Thỏ +10% XP mỗi phiên · Cún +2 giọt nước mỗi 25 phút học · Hamster +50% xu mỗi phiên · Mèo lớn nhanh hơn 50%.',
+    ],
+  },
+  {
+    icon: '🤗',
+    title: 'Chơi đùa và ăn mừng',
+    items: [
+      'Chạm vào bé để bé phản ứng: xoa đầu thì bé dụi đầu, chạm tai thì lắc đầu, chạm mũi thì hắt xì, cù bụng thì cười lăn, chạm lưng thì xoay vòng đuổi đuôi, chạm chân thì nhún nhảy.',
+      'Khi bạn xong phiên, nhiệm vụ, mục tiêu, lên cấp hay đạt chuỗi ngày, bé sẽ ăn mừng cùng bạn (bé chỉ ăn mừng việc học). Thành tích lúc bé vắng mặt, bé ăn mừng bù khi bạn ghé sân.',
     ],
   },
   {

@@ -301,7 +301,7 @@ export function createBunny() {
     M.fur.color.setHex(FUR_ROOT).multiply(tint);
     tipColor.setHex(FUR_TIP).multiply(tint);
     furLayers.forEach((m) => m.color.copy(tipColor));
-    tear.visible = mood === 'sad';
+    tear.visible = false; // khóc vẽ ở Pet.jsx (Tears, nước mắt cả hai mắt)
     blushes.forEach((b) => (b.material.opacity = mood === 'sad' ? 0.4 : 1));
   }
 
@@ -452,5 +452,5 @@ export function createBunny() {
     else hop();
   };
 
-  return { root, head, update, setMood, setStage, hop, wave, give, play, dispose };
+  return { root, head, eyes, update, setMood, setStage, hop, wave, give, play, dispose };
 }

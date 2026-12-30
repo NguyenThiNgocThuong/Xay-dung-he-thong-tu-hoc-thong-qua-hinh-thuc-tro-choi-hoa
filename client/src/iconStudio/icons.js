@@ -197,22 +197,39 @@ function tulipCup(base, tip) {
 
 /* ---------------- Các icon ---------------- */
 export const ICONS = {
-  // Táo đỏ / Cho ăn
-  food_apple() {
+  // Sữa ấm / Cho bé còn non uống: bình sữa có núm ti hồng, sữa nhìn thấy qua thân bình trong.
+  // Phần sữa tên 'milk', gốc tọa độ ở đáy để hoạt ảnh uống hạ dần mực sữa (EatingFood trong three/Pet.jsx)
+  food_milk() {
     const g = new THREE.Group();
-    add(
+    g.rotation.z = -0.16;
+    const lathe = (pts) => new THREE.LatheGeometry(new THREE.SplineCurve(pts.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(40), 64);
+    const milk = add(g, lathe([[0, 0], [0.3, 0.01], [0.41, 0.1], [0.42, 0.3], [0.4, 0.55], [0.42, 0.78], [0.4, 0.84], [0, 0.85]]), glossy('#fffaf0', { emissive: '#fff3dc', emissiveIntensity: 0.18 }), [0, -0.83, 0]);
+    milk.name = 'milk';
+    const glass = add(
       g,
-      deform(sph(0.7, 64, 48), (v) => {
-        const r = Math.hypot(v.x, v.z) / 0.7;
-        v.y -= Math.sign(v.y) * 0.18 * Math.exp(-(r * r) / 0.06);
-        const k = 1 + 0.08 * (v.y / 0.7);
-        v.x *= k;
-        v.z *= k;
-      }),
-      glossy('#e3433b', { clearcoat: 0.6, roughness: 0.45, sheen: 0.4, sheenColor: new THREE.Color('#ff9a8a') }),
+      lathe([[0, -0.9], [0.34, -0.89], [0.48, -0.78], [0.49, -0.5], [0.46, -0.25], [0.49, 0.02], [0.47, 0.18], [0.36, 0.27], [0.33, 0.3]]),
+      new THREE.MeshPhysicalMaterial({ color: '#cfeeff', roughness: 0.06, transparent: true, opacity: 0.3, clearcoat: 1, depthWrite: false }),
     );
-    tube(g, [[0, 0.48, 0], [0.03, 0.72, 0], [0.09, 0.86, 0.02]], 0.04, plush('#6b4228'));
-    add(g, leafGeo(0.42, 0.13, 0.04, 0.05), plush('#69bd4a'), [0.22, 0.78, 0.04], [0.3, 0.2, -1.05]);
+    glass.castShadow = false;
+    // vòng nắp có khía và núm ti
+    const pink = plush('#ff8fb3');
+    add(g, new THREE.CylinderGeometry(0.4, 0.42, 0.2, 48), pink, [0, 0.36, 0]);
+    add(g, new THREE.TorusGeometry(0.38, 0.045, 12, 48), pink, [0, 0.46, 0], [Math.PI / 2, 0, 0]);
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      add(g, new THREE.CapsuleGeometry(0.022, 0.12, 4, 8), plush('#ff7aa5'), [Math.cos(a) * 0.415, 0.36, Math.sin(a) * 0.415]);
+    }
+    add(g, lathe([[0.32, 0.46], [0.27, 0.56], [0.15, 0.64], [0.1, 0.72], [0.115, 0.82], [0.08, 0.9], [0, 0.92]]), glossy('#ffd9b8', { roughness: 0.4, side: THREE.DoubleSide }));
+    // trái tim và vạch chia mực sữa trên thân bình
+    const heart = new THREE.Shape();
+    heart.moveTo(0, -0.17);
+    heart.bezierCurveTo(-0.26, 0.02, -0.16, 0.2, 0, 0.08);
+    heart.bezierCurveTo(0.16, 0.2, 0.26, 0.02, 0, -0.17);
+    add(g, new THREE.ExtrudeGeometry(heart, { depth: 0.03, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, curveSegments: 20 }), glossy('#ff6f9f'), [-0.06, -0.36, 0.45]);
+    for (let i = 0; i < 4; i++) {
+      const a = 0.78;
+      add(g, new THREE.CapsuleGeometry(0.014, i % 2 ? 0.07 : 0.13, 4, 8), plush('#5cb8e8'), [Math.sin(a) * 0.49, -0.66 + i * 0.18, Math.cos(a) * 0.49], [0, a, Math.PI / 2]);
+    }
     return g;
   },
 
@@ -886,142 +903,6 @@ export const ICONS = {
   },
 
   /* ----- Nút giao diện ----- */
-  // Chơi: bóng tennis
-  ui_play() {
-    const g = new THREE.Group();
-    g.rotation.set(0.3, -0.5, 0.25);
-    add(g, sph(0.8, 64, 48), plush('#c8e03a'));
-    const pts = [];
-    const a = 0.7;
-    const b = 0.3;
-    for (let i = 0; i < 120; i++) {
-      const t = (i / 120) * Math.PI * 2;
-      const p = V(a * Math.cos(t) + b * Math.cos(3 * t), a * Math.sin(t) - b * Math.sin(3 * t), 2 * Math.sqrt(a * b) * Math.sin(2 * t))
-        .normalize()
-        .multiplyScalar(0.815);
-      pts.push(p.toArray());
-    }
-    const seam = new THREE.CatmullRomCurve3(
-      pts.map((p) => V(...p)),
-      true,
-    );
-    add(g, new THREE.TubeGeometry(seam, 200, 0.045, 10, true), plush('#ffffff'));
-    return g;
-  },
-  // Bộ sưu tập: dấu chân
-  ui_collection() {
-    const g = new THREE.Group();
-    g.rotation.set(0.25, -0.25, -0.15);
-    const m = plush('#8b63c9');
-    add(
-      g,
-      deform(sph(0.5, 48, 32), (v) => {
-        v.x *= 1.15 * (1 + 0.15 * Math.max(0, -v.y / 0.5));
-        v.y *= 0.85;
-        v.z *= 0.42;
-      }),
-      m,
-      [0, -0.25, 0],
-    );
-    [
-      [-0.52, 0.2, 0.2],
-      [-0.2, 0.48, 0.07],
-      [0.2, 0.48, -0.07],
-      [0.52, 0.2, -0.2],
-    ].forEach(([x, y, rz]) => add(g, sph(0.5, 32, 24), m, [x, y, 0], [0, 0, rz], [0.36, 0.46, 0.3]));
-    return g;
-  },
-  // Tủ đồ thú cưng: tủ gỗ hồng bo tròn có gờ nóc và trái tim, cánh phải mở ra thấy lòng tủ, móc treo áo len và nơ
-  ui_wardrobe() {
-    const g = new THREE.Group();
-    g.rotation.set(0.14, -0.32, 0);
-    const wood = plush('#f27fa6');
-    const trim = plush('#e0628f');
-    const door = plush('#ffd3e2');
-    const panel = plush('#ffeef4');
-    const gold = metal('#f3c04a');
-    // thân tủ (mặt trước ở +z); lòng tủ tối đặt nhô sát mặt trước nửa bên phải để lộ ra sau cánh mở
-    add(g, new RoundedBoxGeometry(1.2, 1.36, 0.62, 6, 0.12), wood, [0, -0.08, 0]);
-    add(g, new RoundedBoxGeometry(0.5, 1.0, 0.04, 4, 0.02), plush('#9c3f66'), [0.29, -0.04, 0.31]);
-    // gờ nóc, gờ chân và trái tim trên nóc
-    add(g, new RoundedBoxGeometry(1.34, 0.16, 0.74, 5, 0.07), trim, [0, 0.66, 0]);
-    add(g, new RoundedBoxGeometry(1.3, 0.1, 0.7, 5, 0.04), trim, [0, -0.78, 0]);
-    const heart = new THREE.Shape();
-    heart.moveTo(0, -0.1);
-    heart.bezierCurveTo(-0.18, 0.02, -0.12, 0.16, 0, 0.08);
-    heart.bezierCurveTo(0.12, 0.16, 0.18, 0.02, 0, -0.1);
-    add(g, new THREE.ExtrudeGeometry(heart, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.025, bevelSegments: 5 }), glossy('#ff3d7f', { clearcoat: 1 }), [0, 0.88, -0.03], [0, 0, 0], [1.5, 1.5, 1]);
-    // cánh trái đóng: khung, ô kính mờ, núm vàng
-    add(g, new RoundedBoxGeometry(0.54, 1.02, 0.08, 4, 0.04), door, [-0.29, -0.04, 0.34]);
-    add(g, new RoundedBoxGeometry(0.36, 0.42, 0.03, 3, 0.015), panel, [-0.29, 0.2, 0.39]);
-    add(g, new RoundedBoxGeometry(0.36, 0.42, 0.03, 3, 0.015), panel, [-0.29, -0.28, 0.39]);
-    add(g, sph(0.055, 16, 12), gold, [-0.08, -0.08, 0.4]);
-    // cánh phải mở toang ra phía trước, quay quanh bản lề mép phải
-    const hinge = new THREE.Group();
-    hinge.position.set(0.57, -0.04, 0.34);
-    hinge.rotation.y = 1.85;
-    g.add(hinge);
-    add(hinge, new RoundedBoxGeometry(0.54, 1.02, 0.08, 4, 0.04), door, [-0.27, 0, 0]);
-    add(hinge, new RoundedBoxGeometry(0.36, 0.42, 0.03, 3, 0.015), panel, [-0.27, 0.24, -0.05]);
-    add(hinge, new RoundedBoxGeometry(0.36, 0.42, 0.03, 3, 0.015), panel, [-0.27, -0.24, -0.05]);
-    // thanh treo, móc và áo len bạc hà có viền trắng, nơ đỏ treo bên cạnh
-    add(g, new THREE.CylinderGeometry(0.025, 0.025, 0.46, 12), gold, [0.29, 0.38, 0.36], [0, 0, Math.PI / 2]);
-    add(g, new THREE.TorusGeometry(0.05, 0.015, 8, 20, Math.PI * 1.4), gold, [0.22, 0.4, 0.38], [0, 0, -0.3]);
-    add(g, new RoundedBoxGeometry(0.3, 0.36, 0.1, 4, 0.05), plush('#62c79a'), [0.22, 0.14, 0.4]);
-    add(g, new RoundedBoxGeometry(0.3, 0.06, 0.11, 3, 0.03), plush('#ffffff'), [0.22, 0.31, 0.4]);
-    add(g, new RoundedBoxGeometry(0.3, 0.05, 0.11, 3, 0.025), plush('#ffffff'), [0.22, -0.01, 0.4]);
-    const bow = createBow('#e0353d');
-    bow.position.set(0.44, 0.12, 0.42);
-    bow.scale.setScalar(0.22);
-    g.add(bow);
-    // ngăn kéo dưới cùng
-    add(g, new RoundedBoxGeometry(1.08, 0.18, 0.06, 4, 0.03), door, [0, -0.66, 0.32]);
-    add(g, new RoundedBoxGeometry(0.2, 0.05, 0.04, 3, 0.02), gold, [0, -0.66, 0.36]);
-    // chân tủ
-    [-0.46, 0.46].forEach((x) => add(g, new THREE.CylinderGeometry(0.07, 0.05, 0.14, 16), gold, [x, -0.88, 0.14]));
-    return g;
-  },
-  // Túi đồ: ba lô
-  ui_bag() {
-    const g = new THREE.Group();
-    g.rotation.y = -0.35;
-    add(g, new RoundedBoxGeometry(1.05, 1.2, 0.62, 6, 0.26), plush('#ef6f6c'), [0, 0, 0]);
-    add(g, new RoundedBoxGeometry(1.08, 0.42, 0.68, 6, 0.18), plush('#d9555a'), [0, 0.45, 0.02]);
-    add(g, new RoundedBoxGeometry(0.72, 0.48, 0.2, 5, 0.09), plush('#f4908b'), [0, -0.25, 0.36]);
-    add(g, new RoundedBoxGeometry(0.16, 0.1, 0.06, 3, 0.02), metal('#f3c04a'), [0, -0.05, 0.47]);
-    add(g, new RoundedBoxGeometry(0.16, 0.1, 0.06, 3, 0.02), metal('#f3c04a'), [0, 0.32, 0.37]);
-    add(g, new THREE.TorusGeometry(0.2, 0.05, 16, 40, Math.PI), plush('#d9555a'), [0, 0.64, 0]);
-    return g;
-  },
-  // Tưới: bình tưới nước
-  ui_water() {
-    const g = new THREE.Group();
-    g.rotation.y = -0.3;
-    const prof = [[0, 0], [0.46, 0], [0.55, 0.06], [0.58, 0.2], [0.58, 0.7], [0.54, 0.78], [0.46, 0.82], [0.4, 0.86], [0, 0.86]].map(([x, y]) => new THREE.Vector2(x, y));
-    const body = glossy('#45b6d6', { roughness: 0.4, clearcoat: 0.6 });
-    add(g, new THREE.LatheGeometry(prof, 64), body, [0, -0.45, 0]);
-    add(g, new THREE.TorusGeometry(0.3, 0.05, 16, 48), glossy('#2f93b4'), [0, 0.41, 0], [Math.PI / 2, 0, 0]);
-    tube(g, [[0.45, -0.15, 0], [0.75, 0.05, 0], [0.98, 0.35, 0], [1.08, 0.5, 0]], 0.07, body);
-    const rose = new THREE.Group();
-    rose.position.set(1.12, 0.55, 0);
-    rose.rotation.z = -0.75;
-    g.add(rose);
-    add(rose, new THREE.CylinderGeometry(0.17, 0.08, 0.18, 32), glossy('#2f93b4'));
-    add(rose, new THREE.CylinderGeometry(0.17, 0.17, 0.02, 32), plush('#e9f7fb'), [0, 0.1, 0]);
-    add(g, new THREE.TorusGeometry(0.33, 0.06, 16, 48, Math.PI * 1.1), glossy('#2f93b4'), [-0.55, 0.05, 0], [0, 0, Math.PI * 0.42]);
-    const drop = deform(sph(0.5, 24, 16), (v) => {
-      const t = v.y + 0.5;
-      v.x *= 1 - 0.75 * Math.pow(t, 2.2);
-      v.z *= 1 - 0.75 * Math.pow(t, 2.2);
-    });
-    const dropMat = glossy('#7fd3f2', { roughness: 0.1, transparent: true, opacity: 0.9 });
-    [
-      [1.35, 0.35, 0, 0.13],
-      [1.5, 0.12, 0.05, 0.1],
-      [1.32, 0.0, -0.04, 0.09],
-    ].forEach(([x, y, z, s]) => add(g, drop, dropMat, [x, y, z], [0, 0, -0.5], [s, s * 1.3, s]));
-    return g;
-  },
   /* ---- Quà mốc thú cưng (dùng chung mô hình với thú cưng đeo khi có) ---- */
   // Nơ hồng chấm bi (quà cấp 8): đúng chiếc nơ satin bé đeo, màu hồng
   acc_ribbon_pink() {
@@ -1293,45 +1174,6 @@ export const ICONS = {
     return g;
   },
 
-  // Thu hoạch: giỏ mây đầy hoa (hướng dương, tulip hồng, hồng) và lá, quai cong
-  ui_harvest() {
-    const g = new THREE.Group();
-    g.rotation.set(0.3, -0.3, 0);
-    const prof = [[0, -0.45], [0.55, -0.45], [0.7, -0.3], [0.82, 0.1], [0.86, 0.15], [0.8, 0.15], [0.7, -0.1], [0.55, -0.37], [0, -0.37]].map(([x, y]) => new THREE.Vector2(x, y));
-    const weave = canvasTex(128, 128, (c, w, h) => {
-      c.fillStyle = '#b07a45';
-      c.fillRect(0, 0, w, h);
-      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-        c.fillStyle = (x + y) % 2 ? '#d9a466' : '#c08648';
-        c.fillRect(x * 16 + 1, y * 16 + 1, 14, 14);
-      }
-    });
-    weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
-    weave.repeat.set(6, 2);
-    add(g, new THREE.LatheGeometry(prof, 64), plush('#ffffff', { map: weave, roughness: 0.8 }));
-    add(g, new THREE.TorusGeometry(0.84, 0.06, 12, 64), plush('#a86f3c'), [0, 0.15, 0], [Math.PI / 2, 0, 0]);
-    add(g, new THREE.TorusGeometry(0.62, 0.05, 12, 48, Math.PI), plush('#a86f3c'), [0, 0.15, 0], [0, 0, 0]);
-    const leaf = leafGeo(0.4, 0.12, 0.03, 0.06);
-    [[-0.45, 0.2, 0.2, 0.9], [0.5, 0.18, 0.1, -0.9], [0.1, 0.22, -0.35, 0.2]].forEach(([x, y, z, rz]) => add(g, leaf, plush('#4f9a3a'), [x, y, z], [0.4, 0, rz]));
-    // hướng dương
-    const sun = new THREE.Group();
-    sun.position.set(-0.22, 0.38, 0.12);
-    sun.rotation.x = -0.6;
-    g.add(sun);
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      add(sun, sph(0.5, 12, 8), plush('#ffc21a'), [Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0], [0, 0, a - Math.PI / 2], [0.1, 0.2, 0.04]);
-    }
-    add(sun, sph(0.12, 20, 14), plush('#6b4228'), [0, 0, 0.02], [0, 0, 0], [1, 1, 0.5]);
-    // tulip hồng và hoa hồng
-    const cup = tulipCup('#ef4f86', '#ffb6cd');
-    cup.position.set(0.25, 0.32, 0.05);
-    cup.scale.setScalar(0.85);
-    g.add(cup);
-    add(g, sph(0.15, 24, 16), plush('#f06a9e'), [0.05, 0.3, 0.38], [0, 0, 0], [1, 0.85, 1]);
-    add(g, sph(0.08, 16, 12), plush('#c93a78'), [0.05, 0.4, 0.4]);
-    return g;
-  },
   // Đồng xu có dấu chân
   ui_coin() {
     const g = new THREE.Group();

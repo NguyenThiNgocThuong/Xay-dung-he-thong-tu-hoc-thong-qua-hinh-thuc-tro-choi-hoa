@@ -1,15 +1,15 @@
 import { Link } from 'react-router';
+import { LogoFull } from './Logo.jsx';
 
 export const INPUT = 'w-full rounded-xl border-2 border-ink-700 bg-ink-900 px-3 py-2 text-sm font-bold outline-none focus:border-sky-500';
 
 // Khung chung của các trang đăng nhập/đăng ký/quên mật khẩu
 export default function AuthShell({ title, subtitle, children, footer }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-ink-900 px-5 py-10 text-fg">
-      <div className="w-full max-w-md space-y-5">
-        <Link to="/" className="flex items-center justify-center gap-2 text-xl font-black">
-          <img src="/favicon.svg" alt="" className="h-9 w-9" />
-          Study Garden
+    <div className="flex min-h-screen items-center justify-center bg-ink-900 px-5 py-6 text-fg">
+      <div className="w-full max-w-md space-y-4">
+        <Link to="/" className="flex justify-center">
+          <LogoFull />
         </Link>
         <div className="card space-y-5 p-6">
           <div>

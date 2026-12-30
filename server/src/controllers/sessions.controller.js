@@ -10,7 +10,7 @@ import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
 import { activeUntil, sessionMinutes, sessionSeconds, timeScaleFor } from '../utils/rules.js';
 import { parseId, validate } from '../utils/validate.js';
-import { finishSession, startSession } from '../services/gamification.service.js';
+import { checkStudyTask, finishSession, loadChain, startSession } from '../services/gamification.service.js';
 import { getProfile } from '../services/user.service.js';
 
 const toMs = (v) => new Date(String(v).replace(' ', 'T')).getTime();
@@ -22,7 +22,7 @@ const FOCUS_RULES = {
   checkInGraceMinutes: config.session.checkInGraceMinutes,
   deepFocus: config.session.deepFocus,
   chain: config.session.chain,
-  unitMinutes: config.session.unitMinutes,
+  milestoneMinutes: config.session.milestoneMinutes,
 };
 
 // Dòng study_sessions -> object gửi client, kèm số giây server đang tính và luật tập trung
@@ -40,6 +40,12 @@ const toSession = (s, scale = 1) => ({
   countedSeconds: s.status === 'running' ? sessionSeconds(s, new Date(), scale) : s.actual_minutes * 60, // số giây server đang tính
   rules: { ...FOCUS_RULES, timeScale: scale },
 });
+
+// Phiên vừa mở/khôi phục kèm chuỗi học đang nối, để đồng hồ hiện tiến độ tới mốc 25 phút kế tiếp
+async function withChain(row, user) {
+  const scale = timeScaleFor(user.email);
+  return { ...toSession(row, scale), chain: await loadChain(pool, user.id, row, scale) };
+}
 
 // Phiên đang chạy của chính người dùng, khóa dòng để cập nhật
 async function runningSession(conn, userId, id) {
@@ -72,13 +78,13 @@ export async function createSession(req, res) {
   });
 
   const [[row]] = await pool.query('SELECT * FROM study_sessions WHERE id = ?', [id]);
-  res.status(201).json({ session: toSession(row, timeScaleFor(req.user.email)) });
+  res.status(201).json({ session: await withChain(row, req.user) });
 }
 
 // GET /api/sessions/current - phiên đang chạy (để khôi phục đồng hồ khi tải lại trang)
 export async function getCurrentSession(req, res) {
   const [rows] = await pool.query("SELECT * FROM study_sessions WHERE user_id = ? AND status = 'running'", [req.user.id]);
-  res.json({ session: rows[0] ? toSession(rows[0], timeScaleFor(req.user.email)) : null });
+  res.json({ session: rows[0] ? await withChain(rows[0], req.user) : null });
 }
 
 // POST /api/sessions/:id/finish - hoàn thành phiên, tính thưởng
@@ -170,16 +176,13 @@ export async function checkIn(req, res) {
 }
 
 // POST /api/sessions/:id/task { taskId | null } - đổi nhiệm vụ gắn với phiên đang chạy (hoặc đang tạm dừng);
-// phiên xong được tính cho nhiệm vụ mới. Nhiệm vụ phải của chính người dùng.
+// phiên xong được tính cho nhiệm vụ mới. Nhiệm vụ phải của chính người dùng, chưa xong, thuộc mục tiêu đang làm.
 export async function changeTask(req, res) {
   const id = parseId(req.params.id);
   const { taskId } = validate(req.body, { taskId: { type: 'int', label: 'Nhiệm vụ', min: 1, nullable: true } });
   await withTransaction(async (conn) => {
     await runningSession(conn, req.user.id, id);
-    if (taskId) {
-      const [rows] = await conn.query('SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.id = ? AND g.user_id = ?', [taskId, req.user.id]);
-      if (!rows.length) throw new ApiError(404, 'Không tìm thấy nhiệm vụ');
-    }
+    if (taskId) await checkStudyTask(conn, req.user.id, taskId);
     await conn.query('UPDATE study_sessions SET task_id = ? WHERE id = ?', [taskId ?? null, id]);
   });
   await respondSession(req, res, id);
@@ -192,5 +195,5 @@ export async function listSessions(req, res) {
     req.user.id,
     limit,
   ]);
-  res.json({ sessions: rows.map(toSession) });
+  res.json({ sessions: rows.map((r) => toSession(r, timeScaleFor(req.user.email))) });
 }

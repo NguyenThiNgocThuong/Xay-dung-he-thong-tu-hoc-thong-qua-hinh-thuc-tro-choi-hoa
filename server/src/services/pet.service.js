@@ -9,7 +9,7 @@
 import { loadDecor } from './decor.service.js';
 import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
-import { accessoryFits, carriedSpecies, foodFits, slotsClash, dateString, petLevel, petMood, petStageForLevel, homeSatietyNow, satietyNow, speciesInfo } from '../utils/rules.js';
+import { accessoryFits, carriedSpecies, foodFits, slotsClash, dateString, petLevel, petMood, petStageForLevel, homeSatietyNow, satietyNow, speciesInfo, stageCanEat } from '../utils/rules.js';
 import { findItem, ownedQuantity, takeFromInventory } from './item.service.js';
 
 // Bộ sưu tập thú cưng: mỗi người tối đa một con mỗi loài (UNIQUE user_id + species), mỗi con có tên, phút học
@@ -179,6 +179,9 @@ export async function feedPet(conn, userId, itemId, petId = null) {
     const owner = SPECIES_NAME[config.pet.speciesFood[item.model_key]] ?? 'bé khác';
     throw new ApiError(400, `${item.name} là món riêng của ${owner}, bé này không ăn được`);
   }
+  if (!stageCanEat(petStageForLevel(petLevel(pet.growth_points).level), item.model_key)) {
+    throw new ApiError(400, `${pet.name} còn non, chỉ uống được sữa. Đợi bé lên cấp ${config.pet.stageMinLevel.teen} rồi cho ăn ${item.name} nhé`);
+  }
   const now = new Date();
   const current = satietyOf(pet, now);
   if (current >= config.pet.maxSatiety) throw new ApiError(409, `${pet.name} đã no căng rồi (${current}/${config.pet.maxSatiety}), đợi bé đói bớt rồi cho ăn nhé`);
@@ -225,15 +228,15 @@ export async function equipAccessory(conn, userId, itemId, wear = true) {
 }
 
 // Sau mỗi phiên học hợp lệ: con đang mang theo lớn thêm theo số phút và được cộng độ no. Trả về cấp để báo lên cấp.
-// units: số phiên chuẩn của phiên học (phiên dài cộng độ no như nhiều phiên)
-export async function growPet(conn, userId, minutes, units = 1) {
+// milestones: số mốc 25 phút vừa đạt (session.milestoneMinutes), mỗi mốc cộng một lần độ no
+export async function growPet(conn, userId, minutes, milestones = 0) {
   const [[pet]] = await conn.query('SELECT * FROM pets WHERE user_id = ? AND is_carried = 1 FOR UPDATE', [userId]);
   if (!pet) return null;
   const now = new Date();
   const before = petLevel(pet.growth_points).level;
   const growth = pet.growth_points + minutes;
   const { level } = petLevel(growth);
-  const satiety = Math.min(config.pet.maxSatiety, satietyOf(pet, now) + config.pet.satietyPerSession * units);
+  const satiety = Math.min(config.pet.maxSatiety, satietyOf(pet, now) + config.pet.satietyPerMilestone * milestones);
   const today = dateString(now);
   const mood = petMood({ satiety, lastStudyDate: today, createdDate: String(pet.created_at).slice(0, 10), today });
   await conn.query(

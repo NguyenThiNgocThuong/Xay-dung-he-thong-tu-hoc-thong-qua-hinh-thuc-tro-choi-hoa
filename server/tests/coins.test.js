@@ -26,3 +26,16 @@ test('nạp xu: chỉ xác nhận giao dịch đang chờ và còn hạn', () =>
   assert.match(topupProblem(t, after(16 * 60), cfg), /quá hạn/);
   assert.match(topupProblem({ ...t, status: 'paid' }, after(60), cfg), /xử lý xong/);
 });
+
+test('quảng cáo: tình trạng chiến dịch trên trang quản trị', async () => {
+  const { campaignState } = await import('../src/utils/rules.js');
+  const base = { isActive: true, startsOn: null, endsOn: null, maxViews: null, views: 10 };
+  const today = '2026-12-26';
+  assert.equal(campaignState(base, today), 'running');
+  assert.equal(campaignState({ ...base, isActive: false, endsOn: '2026-12-01' }, today), 'paused'); // tắt thì ưu tiên báo tạm dừng
+  assert.equal(campaignState({ ...base, startsOn: '2026-12-31' }, today), 'scheduled');
+  assert.equal(campaignState({ ...base, startsOn: today, endsOn: today }, today), 'running'); // ngày đầu/cuối vẫn chạy
+  assert.equal(campaignState({ ...base, endsOn: '2026-12-25' }, today), 'ended');
+  assert.equal(campaignState({ ...base, maxViews: 10 }, today), 'full');
+  assert.equal(campaignState({ ...base, maxViews: 11 }, today), 'running');
+});

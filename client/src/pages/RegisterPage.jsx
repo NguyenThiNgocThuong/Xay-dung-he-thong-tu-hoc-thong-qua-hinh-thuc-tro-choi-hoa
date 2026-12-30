@@ -24,8 +24,8 @@ export default function RegisterPage() {
     try {
       const res = await register({ displayName: form.displayName.trim(), email: form.email.trim(), password: form.password });
       rememberEmail(form.email); // lần sau đăng nhập được gợi ý sẵn email này
-      // Server chưa cấu hình gửi email thì trả mã xác minh để đi thẳng tới trang xác minh; có email thì người dùng mở link trong hộp thư
-      navigate(res.verificationToken ? `/verify-email?token=${res.verificationToken}` : '/', { replace: true });
+      // Sang trang nhập mã xác minh; server chưa cấu hình gửi email thì mã đi kèm phản hồi để hiện ngay trên trang
+      navigate('/verify-email', { replace: true, state: { devCode: res.verificationCode, emailSent: res.emailSent } });
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);

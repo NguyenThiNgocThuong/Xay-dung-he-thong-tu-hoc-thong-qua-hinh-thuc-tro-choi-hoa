@@ -9,7 +9,7 @@ export default function ItemIcon({ modelKey, category, className = 'h-8 w-8', em
   return <img src={src} alt="" width={64} height={64} decoding="async" draggable={false} className={`${className} pointer-events-none shrink-0 select-none object-contain`} />;
 }
 
-// Icon nút giao diện (ui_play, ui_bag, ui_water, ui_coin, ui_collection hoặc khóa vật phẩm như food_apple)
+// Icon nút giao diện (ui_coin, ui_coin_pile, ui_chest, ui_potion hoặc khóa vật phẩm như food_milk)
 export function UiIcon({ name, className = 'h-7 w-7' }) {
   return <img src={iconImage(name)} alt="" width={64} height={64} decoding="async" draggable={false} className={`${className} pointer-events-none shrink-0 select-none object-contain`} />;
 }

@@ -8,24 +8,28 @@
 import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
 import {
+  breaksFor,//giờ nghỉ theo số phút học
   carriedSpecies,//giống thú cưng đang mang theo
-  chainBonusFor,//chuỗi phiên liên tiếp
-  chainLength,//độ dai chuỗi
-  sessionUnits,//số phiên chuẩn
+  chainKeepMinutes,//nghỉ tối đa mà vẫn giữ chuỗi
+  chainOf,//chuỗi học hiện tại
+  chainRestMinutes,//số phút nghỉ gợi ý
   dateString,//ngày hiện tại YYYY-MM-DD
   deepFocusBonus,//mốc tập trung sâu
   goalEarnsReward,//mục tiêu đủ điều kiện nhận thưởng
-  harvestCoins,// xu thu hoạch
+  hungerRate,//hệ số thưởng theo độ no của bé
+  cropKeyOf,// nông sản ứng với loại hạt
   levelForXp,//cấp theo XP
+  milestoneReward,//thưởng mốc 25 phút cộng dồn
   nextStreak,// chuỗi ngày tiếp theo
   petLevel,//cấp thú cưng theo điểm phát triển
+  sessionGrowth,//số phút tính cho thú cưng lớn
   sessionMinutes,//số phút phiên
   sessionReward,//phần thưởng phiên học
   sessionWater,//nước tưới phiên học
 } from '../utils/rules.js';
 import { PLANT_SELECT, addWater, stateOf } from './garden.service.js';
 import { addToInventory, ownedQuantity } from './item.service.js';
-import { ensurePet, growPet, milestoneSourceId } from './pet.service.js';
+import { ensurePet, growPet, milestoneSourceId, satietyOf } from './pet.service.js';
 
 // Mọi hàm nhận `conn` đang nằm trong một transaction: XP, xu, rewards và chuỗi ngày cùng thành công hoặc cùng hủy.
 
@@ -138,24 +142,54 @@ async function autoCompleteTask(conn, userId, taskId, reward) {
   return { task: { id: task.id, title: task.title }, goal: goalDone };
 }
 
+// Nhiệm vụ gắn vào phiên học phải của chính người dùng, chưa xong và thuộc mục tiêu đang làm (đúng như ô chọn nhiệm vụ
+// của Pomodoro): học cho nhiệm vụ đã xong hay mục tiêu đã lưu trữ không có ý nghĩa
+export async function checkStudyTask(conn, userId, taskId) {
+  const [[task]] = await conn.query(
+    'SELECT t.status, g.status AS goal_status FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.id = ? AND g.user_id = ?',
+    [taskId, userId],
+  );
+  if (!task) throw new ApiError(404, 'Không tìm thấy nhiệm vụ');
+  if (task.status === 'done') throw new ApiError(400, 'Nhiệm vụ này đã xong, hãy chọn nhiệm vụ khác hoặc học tự do');
+  if (task.goal_status !== 'active') throw new ApiError(400, 'Mục tiêu của nhiệm vụ này không còn đang làm, hãy chọn nhiệm vụ khác');
+}
+
 // Bắt đầu phiên học. Mỗi người chỉ có một phiên đang chạy; nhiệm vụ gắn vào (nếu có) phải của chính họ.
 export async function startSession(conn, userId, { taskId, plannedMinutes }) {
-  const [running] = await conn.query("SELECT id FROM study_sessions WHERE user_id = ? AND status = 'running'", [userId]);
+  // khóa dòng người dùng: hai yêu cầu bắt đầu cùng lúc (bấm hai lần, hai tab) không tạo được hai phiên đang chạy
+  await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+  // đọc có khóa (FOR UPDATE) để thấy cả phiên vừa được yêu cầu kia tạo: đọc thường trong transaction dùng ảnh chụp
+  // dữ liệu từ lệnh đọc đầu tiên nên có thể bỏ sót
+  const [running] = await conn.query("SELECT id FROM study_sessions WHERE user_id = ? AND status = 'running' FOR UPDATE", [userId]);
   if (running.length > 0) throw new ApiError(409, 'Bạn đang có một phiên học chưa kết thúc', { sessionId: running[0].id });
 
-  if (taskId) {
-    const [tasks] = await conn.query(
-      'SELECT t.id FROM tasks t JOIN goals g ON g.id = t.goal_id WHERE t.id = ? AND g.user_id = ?',
-      [taskId, userId],
-    );
-    if (tasks.length === 0) throw new ApiError(404, 'Không tìm thấy nhiệm vụ');
-  }
+  if (taskId) await checkStudyTask(conn, userId, taskId);
 
   const [result] = await conn.query(
     'INSERT INTO study_sessions (user_id, task_id, planned_minutes, started_at) VALUES (?, ?, ?, ?)',
     [userId, taskId || null, plannedMinutes, new Date()],
   );
   return result.insertId;
+}
+
+// Chuỗi học tính tới phiên `session` (dòng study_sessions): server tự đếm theo giờ bắt đầu/kết thúc, client không khai được.
+// Phiên đang chạy có actual_minutes = 0 nên `minutes` là số phút của các phiên trước. restMinutes: giờ nghỉ gợi ý;
+// keepSeconds: số giây thật được nghỉ mà vẫn giữ chuỗi.
+export async function loadChain(conn, userId, session, scale = 1) {
+  // chuỗi không thể qua một ngày không nghỉ dài, nên chỉ cần đọc các phiên trong 24 giờ trước đó
+  const [previous] = await conn.query(
+    `SELECT started_at, ended_at, actual_minutes FROM study_sessions
+     WHERE user_id = ? AND status = 'completed' AND id < ? AND started_at >= DATE_SUB(?, INTERVAL 1 DAY) ORDER BY id`,
+    [userId, session.id, session.started_at],
+  );
+  const [[st]] = await conn.query('SELECT focus_minutes FROM pomodoro_settings WHERE user_id = ?', [userId]);
+  const breaks = breaksFor(st?.focus_minutes ?? config.session.defaultMinutes);
+  const chain = chainOf(previous, session, breaks, scale);
+  return {
+    ...chain,
+    restMinutes: chainRestMinutes(chain.runMinutes, breaks.short),
+    keepSeconds: Math.round((chainKeepMinutes(chain.runMinutes, breaks) * 60) / scale) + config.session.chain.confirmGraceSeconds,
+  };
 }
 
 // Kết thúc phiên: server tự tính số phút từ giờ bắt đầu nên client không gian lận được.
@@ -186,14 +220,10 @@ export async function finishSession(conn, userId, sessionId, scale = 1) {
   ]);
   // Phiên dài: thưởng tập trung sâu (xu + nước) theo mốc cao nhất đạt được
   const deep = deepFocusBonus(actual);
-  // Chuỗi phiên liên tiếp (chuyên cần): server tự đếm theo giờ bắt đầu/kết thúc, client không khai được
-  const [previous] = await conn.query(
-    "SELECT started_at, ended_at, actual_minutes FROM study_sessions WHERE user_id = ? AND status = 'completed' AND id < ? ORDER BY id DESC LIMIT 30",
-    [userId, sessionId],
-  );
-  const units = sessionUnits(actual); // phiên dài = nhiều phiên chuẩn
-  const chain = chainLength(session.started_at, previous, scale, units);
-  const streakBonus = chainBonusFor(chain, units);
+  // Thưởng theo phút cộng dồn trong chuỗi: phút lẻ của phiên trước dồn sang phiên này, đạt mốc nào thưởng mốc đó
+  const chain = await loadChain(conn, userId, { ...session, actual_minutes: actual, ended_at: new Date() }, scale);
+  const before = chain.minutes - actual;
+  const steady = milestoneReward(before, chain.minutes);
 
   const reward = emptyReward();
 
@@ -203,28 +233,34 @@ export async function finishSession(conn, userId, sessionId, scale = 1) {
   );
   // Bé thú cưng đang mang theo đi cùng phiên học: kỹ năng của bé cộng thêm XP/xu hoặc thêm nước tưới
   const [[owner]] = await conn.query(
-    'SELECT u.level_id, p.species FROM users u LEFT JOIN pets p ON p.user_id = u.id AND p.is_carried = 1 WHERE u.id = ?',
+    'SELECT u.level_id, p.species, p.satiety, p.last_fed_at, p.created_at, p.is_carried FROM users u LEFT JOIN pets p ON p.user_id = u.id AND p.is_carried = 1 WHERE u.id = ?',
     [userId],
   );
   const companion = owner.species ? carriedSpecies(owner.species, owner.level_id) : null;
   const perk = companion?.perk ?? null;
-  const base = sessionReward(actual, Number(earned), perk);
+  const base = sessionReward(actual, Number(earned), perk, before);
   const bonusNote = base.bonusXp > 0 ? ` (+${base.bonusXp} XP nhờ thú cưng)` : base.bonusCoins > 0 ? ` (+${base.bonusCoins} xu nhờ thú cưng)` : '';
   const deepNote = deep ? ` (+${deep.coins} xu ${deep.label.toLowerCase()})` : '';
-  const chainNote = streakBonus
-    ? ` (+${streakBonus.coins} xu chuyên cần, phiên liên tiếp thứ ${units > 1 ? `${chain - units + 1}-${chain}` : chain})`
-    : '';
+  const chainNote = steady.coins ? ` (+${steady.coins} xu chuyên cần, ${chain.minutes} phút trong chuỗi)` : '';
+  // Bé mang theo đói (độ no lúc xong phiên, trước khi phiên này cộng thêm) thì XP và xu của phiên bị giảm
+  const satiety = owner.species ? satietyOf(owner) : null;
+  const hunger = hungerRate(satiety);
+  const fullXp = base.xp;
+  const fullCoins = base.coins + (deep?.coins ?? 0) + steady.coins;
+  const sessionXp = Math.round(fullXp * hunger.rate);
+  const sessionCoins = Math.round(fullCoins * hunger.rate);
+  const hungerNote = hunger.rate < 1 ? ` (bé đói, độ no ${satiety}: còn ${Math.round(hunger.rate * 100)}% thưởng)` : '';
   merge(reward, await applyReward(conn, userId, {
     type: 'session',
     sourceId: sessionId,
-    xp: base.xp,
-    coins: base.coins + (deep?.coins ?? 0) + (streakBonus?.coins ?? 0),
-    content: `Phiên học ${actual} phút${bonusNote}${deepNote}${chainNote}`,
+    xp: sessionXp,
+    coins: sessionCoins,
+    content: `Phiên học ${actual} phút${bonusNote}${deepNote}${chainNote}${hungerNote}`,
   }));
 
   let autoCompleted = null; // nhiệm vụ (và mục tiêu) hệ thống tự đánh dấu xong vì đủ số phiên
   if (session.task_id) {
-    await conn.query('UPDATE tasks SET done_pomodoros = LEAST(done_pomodoros + ?, 255) WHERE id = ?', [units, session.task_id]);
+    await conn.query('UPDATE tasks SET done_pomodoros = LEAST(done_pomodoros + 1, 255) WHERE id = ?', [session.task_id]);
     autoCompleted = await autoCompleteTask(conn, userId, session.task_id, reward);
   }
 
@@ -257,24 +293,26 @@ export async function finishSession(conn, userId, sessionId, scale = 1) {
   }
 
   // Thú cưng lớn thêm theo số phút học; bình tưới nhận nước theo số phút (thêm giọt nếu bé mang theo có kỹ năng tưới)
-  const growth = perk?.type === 'petGrowthBonus' ? Math.round(actual * (1 + perk.percent / 100)) : actual;
-  const pet = await growPet(conn, userId, growth, units);
-  const extraWater = perk?.type === 'extraWater' ? perk.drops : 0;
-  const water = await addWater(conn, userId, sessionWater(actual, extraWater) + (deep?.water ?? 0) + (streakBonus?.water ?? 0));
+  const growth = sessionGrowth(actual, perk, before);
+  const pet = await growPet(conn, userId, growth, steady.milestones);
+  const extraWater = perk?.type === 'extraWater' ? perk.drops * steady.milestones : 0;
+  const water = await addWater(conn, userId, sessionWater(actual, before) + extraWater + (deep?.water ?? 0) + steady.water);
   reward.water += water.gained;
 
   return {
     counted: true,
     actualMinutes: actual,
     streak: streak.current,
+    streakMilestone: streak.changed && milestoneCoins ? streak.current : null, // vừa đạt mốc chuỗi ngày (để bé ăn mừng)
     reward,
     pet,
     water, // { gained, amount, capacity }: bình tưới sau phiên
     deepFocus: deep, // mốc thưởng tập trung sâu đạt được ({ minutes, coins, water, label }) hoặc null
-    chain, // vị trí phiên trong chuỗi phiên liên tiếp (1 = phiên đầu)
-    chainBonus: streakBonus, // thưởng chuyên cần của phiên này ({ coins, water }) hoặc null
-    units, // số phiên chuẩn của phiên này (50 phút = 2)
+    chain, // chuỗi sau phiên này: { sessions, minutes, runSessions, runMinutes, restMinutes, keepSeconds }
+    milestones: steady, // mốc 25 phút đạt được trong phiên: { milestones, coins, water } (xu, nước chuyên cần)
     autoCompleted, // { task: {id, title}, goal: {id, title} | null } khi nhiệm vụ đủ phiên được tự đánh dấu xong
+    // Thưởng phiên bị giảm vì bé mang theo đói: { satiety, rate, lostXp, lostCoins } hoặc null
+    hunger: hunger.rate < 1 ? { satiety, rate: hunger.rate, below: hunger.below, lostXp: fullXp - sessionXp, lostCoins: fullCoins - sessionCoins } : null,
 
     // Kỹ năng của bé mang theo đã giúp gì trong phiên này (để trang Pomodoro báo lại)
     companion: companion && {
@@ -331,10 +369,9 @@ export async function claimPetMilestone(conn, userId, level) {
   return { reward: result, label };
 }
 
-// Thu hoạch cây đã ra hoa (không héo): nhận xu theo giá hạt (rewards.source_type = 'harvest',
-// source_id = plants.id * 1000 + lần thu hoạch để mỗi lần là một nguồn riêng), cây quay về giai đoạn harvest.resetStage
-// và giữ nguyên độ ẩm để tiếp tục chăm ra hoa lần nữa.
-// Thu hoạch mọi cây đang ra hoa (không héo) của người dùng trong một transaction; trả số cây, tổng xu và phần thưởng gộp
+// Thu hoạch cây đã ra hoa (không héo): nhận nông sản cùng loại (đem bán hoặc giao đơn ở Chợ, xem market.service.js)
+// và một chậu hoa trang trí sân thú cưng; cây quay về giai đoạn harvest.resetStage, giữ nguyên độ ẩm để ra hoa lần nữa.
+// Thu hoạch mọi cây đang ra hoa (không héo) của người dùng trong một transaction; trả số cây, nông sản gộp theo loại
 export async function harvestAll(conn, userId) {
   const [rows] = await conn.query(`${PLANT_SELECT} WHERE p.user_id = ? FOR UPDATE`, [userId]);
   const ready = rows.filter((p) => {
@@ -342,37 +379,33 @@ export async function harvestAll(conn, userId) {
     return st.stage === 'bloom' && !st.withered;
   });
   if (!ready.length) throw new ApiError(400, 'Chưa có cây nào ra hoa để thu hoạch');
-  const reward = emptyReward();
-  let coins = 0;
+  const crops = new Map(); // modelKey -> { name, modelKey, quantity }
   let decors = 0; // số chậu hoa trang trí nhận được
   for (const p of ready) {
     const r = await harvestPlant(conn, userId, p.id);
-    merge(reward, r.reward);
-    coins += r.coins;
+    if (r.crop) {
+      const c = crops.get(r.crop.modelKey) ?? { ...r.crop, quantity: 0 };
+      c.quantity += r.crop.quantity;
+      crops.set(c.modelKey, c);
+    }
     decors += r.decor?.quantity ?? 0;
   }
-  return { count: ready.length, coins, decors, reward };
+  return { count: ready.length, crops: [...crops.values()], decors, reward: emptyReward() };
 }
 
-// Thu hoạch một cây: kiểm tra ra hoa & không héo -> cộng xu (harvestCoins) -> đưa cây về giai đoạn resetStage
+// Thu hoạch một cây: kiểm tra ra hoa & không héo -> cộng nông sản + chậu hoa vào kho -> đưa cây về giai đoạn resetStage
 export async function harvestPlant(conn, userId, plantId) {
   const [[p]] = await conn.query(`${PLANT_SELECT} WHERE p.id = ? AND p.user_id = ? FOR UPDATE`, [plantId, userId]);
   if (!p) throw new ApiError(404, 'Không tìm thấy cây');
   const state = stateOf(p);
+  if (state.dead) throw new ApiError(400, 'Cây đã chết, không thu hoạch được nữa');
   if (state.withered) throw new ApiError(400, 'Cây đang héo, tưới cho cây hồi lại rồi mới thu hoạch được');
   if (state.stage !== 'bloom') throw new ApiError(400, 'Cây chưa ra hoa, chưa thu hoạch được');
 
   const harvests = p.harvests + 1;
-  const coins = harvestCoins(p.item_price);
-  const reward = await applyReward(conn, userId, {
-    type: 'harvest',
-    sourceId: p.id * 1000 + Math.min(harvests, 999),
-    coins,
-    content: `Thu hoạch ${p.item_name.replace(/^Hạt\s+/i, '')} lần ${harvests}`,
-  });
-  if (!reward) throw new ApiError(409, 'Cây này vừa được thu hoạch');
+  const crop = await giveHarvestItem(conn, userId, cropKeyOf(p.model_key), config.market.perHarvest);
   // Kèm một chậu hoa cùng loại để trang trí sân thú cưng (hạt mới chưa có chậu tương ứng thì bỏ qua)
-  const decor = await giveHarvestDecor(conn, userId, p.model_key);
+  const decor = await giveHarvestItem(conn, userId, config.pet.decor.keyPrefix + p.model_key, config.pet.decor.perHarvest);
   const reset = config.plant.harvest.resetStage;
   await conn.query('UPDATE plants SET watered_sessions = ?, stage = ?, harvests = ? WHERE id = ?', [
     config.plant.stageWaterings[reset],
@@ -380,16 +413,17 @@ export async function harvestPlant(conn, userId, plantId) {
     Math.min(harvests, 65535),
     p.id,
   ]);
-  return { reward: { ...reward, water: 0 }, coins, decor };
+  return { reward: emptyReward(), crop, decor };
 }
 
-// Chậu hoa trang trí ứng với loại hạt vừa thu hoạch: cộng vào kho đồ, trả { name, modelKey } hoặc null
-async function giveHarvestDecor(conn, userId, seedKey) {
-  const { keyPrefix, perHarvest } = config.pet.decor;
-  const [[item]] = await conn.query('SELECT id, name, model_key FROM items WHERE model_key = ?', [keyPrefix + seedKey]);
+// Vật phẩm nhận khi thu hoạch (nông sản, chậu hoa) theo model_key: cộng vào kho, trả { name, modelKey, quantity, price }
+// hoặc null nếu loại hạt này chưa có vật phẩm tương ứng
+async function giveHarvestItem(conn, userId, modelKey, quantity) {
+  if (!modelKey) return null;
+  const [[item]] = await conn.query('SELECT id, name, model_key, price FROM items WHERE model_key = ?', [modelKey]);
   if (!item) return null;
-  await addToInventory(conn, userId, item.id, perHarvest);
-  return { name: item.name, modelKey: item.model_key, quantity: perHarvest };
+  await addToInventory(conn, userId, item.id, quantity);
+  return { name: item.name, modelKey: item.model_key, quantity, price: item.price };
 }
 
 // Mua vật phẩm bằng xu: trừ xu, ghi giao dịch (purchases) và cộng vào kho đồ (inventories) trong cùng transaction
@@ -400,6 +434,9 @@ export async function purchaseItem(conn, userId, itemId, quantity) {
   );
   if (!item || !item.is_active) throw new ApiError(404, 'Vật phẩm không còn được bán');
 
+  // khóa dòng người dùng trước khi đếm đồ đang có: hai lần mua cùng lúc phải chờ nhau, nên không mua trùng được
+  // phụ kiện/phong cảnh chỉ được có một, và không trừ xu hai lần khi số dư chỉ đủ một
+  const [[user]] = await conn.query('SELECT coins FROM users WHERE id = ? FOR UPDATE', [userId]);
   const owned = await ownedQuantity(conn, userId, item.id);
   // Phụ kiện, phong cảnh: chỉ mua một và không mua lại
   if (config.shop.uniqueCategories.includes(item.category_code)) {
@@ -412,7 +449,6 @@ export async function purchaseItem(conn, userId, itemId, quantity) {
   }
 
   const total = item.price * quantity;
-  const [[user]] = await conn.query('SELECT coins FROM users WHERE id = ? FOR UPDATE', [userId]);
   if (user.coins < total) throw new ApiError(400, `Không đủ xu: cần ${total} xu, bạn đang có ${user.coins} xu`);
 
   await conn.query('UPDATE users SET coins = coins - ? WHERE id = ?', [total, userId]);

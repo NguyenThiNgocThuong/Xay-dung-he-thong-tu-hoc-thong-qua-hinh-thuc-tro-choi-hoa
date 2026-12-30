@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+// Tên web: sửa ở brand.json rồi chạy lại client và server
+const { name: appName } = JSON.parse(readFileSync(new URL('../brand.json', import.meta.url), 'utf8'));
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), { name: 'app-name', transformIndexHtml: (html) => html.replaceAll('%APP_NAME%', appName) }],
+  define: { __APP_NAME__: JSON.stringify(appName) },
   build: {
     rollupOptions: {
       output: {

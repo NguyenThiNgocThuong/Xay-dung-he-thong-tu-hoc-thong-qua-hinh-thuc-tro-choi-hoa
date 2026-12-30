@@ -12,7 +12,7 @@ import pool, { withTransaction } from '../config/db.js';
 import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
 import { parseId, validate } from '../utils/validate.js';
-import { addDays, dateString } from '../utils/rules.js';
+import { addDays, campaignState, dateString, streakNow } from '../utils/rules.js';
 import { confirmTopup as confirmTopupTx, refundTopup as refundTopupTx, toPackage, toTopup } from '../services/coins.service.js';
 
 const pageOf = (q) => Math.max(1, Number.parseInt(q.page, 10) || 1);
@@ -33,7 +33,7 @@ const toUser = (u) => ({
   level: u.level_id,
   totalXp: u.total_xp,
   coins: u.coins,
-  streak: u.current_streak,
+  streak: streakNow(u.current_streak, u.last_study_date),
   lastStudyDate: u.last_study_date,
   createdAt: u.created_at,
   minutes: num(u.minutes),
@@ -155,22 +155,25 @@ const AD_SELECT = `SELECT c.*,
     (SELECT COUNT(*) FROM ad_views v WHERE v.campaign_id = c.id) AS starts,
     (SELECT COALESCE(SUM(v.coins), 0) FROM ad_views v WHERE v.campaign_id = c.id) AS coins_paid
   FROM ad_campaigns c`;
-const toAd = (c) => ({
-  id: c.id,
-  partner: c.partner,
-  title: c.title,
-  videoUrl: c.video_url,
-  durationSeconds: c.duration_seconds,
-  coinsPerView: c.coins_per_view,
-  maxViews: c.max_views,
-  startsOn: c.starts_on,
-  endsOn: c.ends_on,
-  isActive: Boolean(c.is_active),
-  views: num(c.views),
-  viewsToday: num(c.views_today),
-  starts: num(c.starts), // lượt bấm xem (kể cả bỏ dở): so với views để biết tỉ lệ xem hết
-  coinsPaid: num(c.coins_paid),
-});
+const toAd = (c) => {
+  const ad = {
+    id: c.id,
+    partner: c.partner,
+    title: c.title,
+    videoUrl: c.video_url,
+    durationSeconds: c.duration_seconds,
+    coinsPerView: c.coins_per_view,
+    maxViews: c.max_views,
+    startsOn: c.starts_on,
+    endsOn: c.ends_on,
+    isActive: Boolean(c.is_active),
+    views: num(c.views),
+    viewsToday: num(c.views_today),
+    starts: num(c.starts), // lượt bấm xem (kể cả bỏ dở): so với views để biết tỉ lệ xem hết
+    coinsPaid: num(c.coins_paid),
+  };
+  return { ...ad, state: campaignState(ad) }; // running | scheduled | ended | full | paused
+};
 async function loadAd(id) {
   const [[c]] = await pool.query(`${AD_SELECT} WHERE c.id = ?`, [id]);
   if (!c) throw new ApiError(404, 'Không tìm thấy chiến dịch');
@@ -367,13 +370,23 @@ export async function createGift(req, res) {
     quantity: { type: 'int', label: 'Số lượng', min: 1, max: 99 },
   });
   const coins = data.coins ?? 0;
-  const quantity = data.itemId ? (data.quantity ?? 1) : 0;
+  let quantity = data.itemId ? (data.quantity ?? 1) : 0;
   if (coins === 0 && !data.itemId) throw new ApiError(400, 'Quà phải có xu hoặc vật phẩm');
 
   const gift = await withTransaction(async (conn) => {
+    // bấm Phát quà hai lần liền: cùng tên sự kiện trong vài phút thì coi là bấm trùng, không phát lần hai
+    const [[dup]] = await conn.query('SELECT id FROM gift_events WHERE title = ? AND created_at > NOW() - INTERVAL ? MINUTE LIMIT 1 FOR UPDATE', [
+      data.title,
+      config.gifts.duplicateWindowMinutes,
+    ]);
+    if (dup) throw new ApiError(409, `Quà "${data.title}" vừa được phát, đổi tên sự kiện nếu muốn phát thêm đợt khác`);
+    let unique = false; // phụ kiện, phong cảnh, công trình: mỗi người chỉ có một
     if (data.itemId) {
-      const [[item]] = await conn.query('SELECT id FROM items WHERE id = ?', [data.itemId]);
+      const [[item]] = await conn.query('SELECT i.id, c.code FROM items i JOIN item_categories c ON c.id = i.category_id WHERE i.id = ?', [data.itemId]);
       if (!item) throw new ApiError(400, 'Dữ liệu không hợp lệ', { itemId: 'Vật phẩm không tồn tại' });
+      if (config.shop.retiredCategories.includes(item.code)) throw new ApiError(400, 'Dữ liệu không hợp lệ', { itemId: 'Vật phẩm của tính năng đã bỏ' });
+      unique = config.shop.uniqueCategories.includes(item.code);
+      if (unique) quantity = 1;
     }
     const [r] = await conn.query('INSERT INTO gift_events (title, coins, item_id, quantity, created_by) VALUES (?, ?, ?, ?, ?)', [
       data.title,
@@ -397,7 +410,7 @@ export async function createGift(req, res) {
         await conn.query(
           `INSERT INTO inventories (user_id, item_id, quantity) SELECT id, ?, ? FROM users WHERE id IN (?)
            ON DUPLICATE KEY UPDATE quantity = LEAST(quantity + VALUES(quantity), ?)`,
-          [data.itemId, quantity, ids, config.shop.maxOwnedPerItem],
+          [data.itemId, quantity, ids, unique ? 1 : config.shop.maxOwnedPerItem],
         );
       }
     }
@@ -475,5 +488,129 @@ export async function systemStats(req, res) {
       adViews: num(t.ad_views),
     },
     days: series,
+  });
+}
+
+/* ---------------- Doanh thu nạp xu ---------------- */
+
+// Ngày đầu tháng YYYY-MM-01 lùi `back` tháng từ tháng của ngày `day`
+const monthStart = (day, back = 0) => {
+  const d = new Date(`${day.slice(0, 7)}-01T00:00:00`);
+  d.setMonth(d.getMonth() - back);
+  return dateString(d);
+};
+const pctChange = (now, before) => (before ? Math.round(((now - before) / before) * 1000) / 10 : null);
+
+// GET /api/admin/revenue?range=7d|30d|90d|12m
+// Doanh thu tính theo ngày thanh toán (paid_at). Giao dịch đã hoàn tiền vẫn tính vào doanh thu gộp của ngày được trả,
+// thực thu = gộp - hoàn (bảng topups không lưu ngày hoàn nên khoản hoàn ghi về ngày thanh toán). Thanh toán giả lập.
+export async function revenueStats(req, res) {
+  const ranges = config.admin.revenueRanges;
+  const range = ranges[req.query.range] ? req.query.range : config.admin.revenueDefaultRange;
+  const monthly = range.endsWith('m');
+  const today = dateString();
+  const start = monthly ? monthStart(today, ranges[range] - 1) : addDays(today, -(ranges[range] - 1));
+  const end = addDays(today, 1); // mốc mở: < ngày mai
+  // kỳ trước cùng độ dài để so sánh
+  const prevStart = monthly ? monthStart(today, 2 * ranges[range] - 1) : addDays(start, -ranges[range]);
+
+  const PAID = "status IN ('paid', 'refunded')";
+  const totalsOf = async (from, to) => {
+    const [[r]] = await pool.query(
+      `SELECT COALESCE(SUM(amount_vnd), 0) AS gross,
+              COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount_vnd END), 0) AS refunded,
+              COUNT(*) AS orders, SUM(status = 'refunded') AS refunds,
+              COUNT(DISTINCT user_id) AS payers, COALESCE(SUM(CASE WHEN status = 'paid' THEN coins END), 0) AS coins
+         FROM topups WHERE ${PAID} AND paid_at >= ? AND paid_at < ?`,
+      [from, to],
+    );
+    const gross = num(r.gross);
+    const refunded = num(r.refunded);
+    return { gross, refunded, net: gross - refunded, orders: num(r.orders), refunds: num(r.refunds), payers: num(r.payers), coins: num(r.coins) };
+  };
+  const [now, prev] = await Promise.all([totalsOf(start, end), totalsOf(prevStart, start)]);
+
+  // Giao dịch TẠO trong kỳ theo trạng thái (đơn chờ quá hạn coi là bỏ dở) -> tỉ lệ thanh toán thành công
+  const [statusRows] = await pool.query(
+    `SELECT CASE WHEN status = 'pending' AND created_at <= NOW() - INTERVAL ? MINUTE THEN 'expired' ELSE status END AS st, COUNT(*) AS n
+       FROM topups WHERE created_at >= ? AND created_at < ? GROUP BY st`,
+    [config.topup.expireMinutes, start, end],
+  );
+  const created = Object.fromEntries(statusRows.map((r) => [r.st, num(r.n)]));
+  const createdTotal = Object.values(created).reduce((a, b) => a + b, 0);
+  const finished = createdTotal - (created.pending ?? 0); // bỏ đơn còn đang chờ thanh toán
+
+  const [[{ learners }]] = await pool.query(
+    "SELECT COUNT(*) AS learners FROM users u JOIN roles r ON r.id = u.role_id AND r.name = 'learner' WHERE u.status <> 'locked'",
+  );
+
+  // Chuỗi theo ngày (hoặc tháng) của thực thu và khoản hoàn
+  const bucket = monthly ? "DATE_FORMAT(paid_at, '%Y-%m')" : 'DATE(paid_at)';
+  const [seriesRows] = await pool.query(
+    `SELECT ${bucket} AS k, SUM(CASE WHEN status = 'paid' THEN amount_vnd ELSE 0 END) AS net,
+            SUM(CASE WHEN status = 'refunded' THEN amount_vnd ELSE 0 END) AS refunded, COUNT(*) AS orders
+       FROM topups WHERE ${PAID} AND paid_at >= ? AND paid_at < ? GROUP BY k`,
+    [start, end],
+  );
+  const byKey = new Map(seriesRows.map((r) => [String(r.k), r]));
+  const series = [];
+  if (monthly) {
+    for (let i = ranges[range] - 1; i >= 0; i -= 1) {
+      const k = monthStart(today, i).slice(0, 7);
+      const r = byKey.get(k);
+      series.push({ key: k, net: num(r?.net), refunded: num(r?.refunded), orders: num(r?.orders) });
+    }
+  } else {
+    for (let d = start; d < end; d = addDays(d, 1)) {
+      const r = byKey.get(d);
+      series.push({ key: d, net: num(r?.net), refunded: num(r?.refunded), orders: num(r?.orders) });
+    }
+  }
+
+  // Cơ cấu thực thu theo gói, theo cách thanh toán; người nạp nhiều nhất
+  const [packages] = await pool.query(
+    `SELECT p.id, p.name, p.price_vnd, COUNT(*) AS orders, SUM(t.amount_vnd) AS revenue
+       FROM topups t JOIN coin_packages p ON p.id = t.package_id
+      WHERE t.status = 'paid' AND t.paid_at >= ? AND t.paid_at < ? GROUP BY p.id ORDER BY revenue DESC`,
+    [start, end],
+  );
+  const [methods] = await pool.query(
+    `SELECT method, COUNT(*) AS orders, SUM(amount_vnd) AS revenue FROM topups
+      WHERE status = 'paid' AND paid_at >= ? AND paid_at < ? GROUP BY method ORDER BY revenue DESC`,
+    [start, end],
+  );
+  const [payers] = await pool.query(
+    `SELECT u.id, u.display_name, u.email, COUNT(*) AS orders, SUM(t.amount_vnd) AS revenue
+       FROM topups t JOIN users u ON u.id = t.user_id
+      WHERE t.status = 'paid' AND t.paid_at >= ? AND t.paid_at < ? GROUP BY u.id ORDER BY revenue DESC LIMIT ?`,
+    [start, end, config.admin.revenueTopPayers],
+  );
+
+  res.json({
+    range,
+    ranges: Object.keys(ranges),
+    monthly,
+    from: start,
+    to: today,
+    totals: {
+      ...now,
+      avgOrder: now.orders - now.refunds > 0 ? Math.round(now.net / (now.orders - now.refunds)) : 0,
+      learners: num(learners),
+      successRate: finished > 0 ? Math.round((((created.paid ?? 0) + (created.refunded ?? 0)) / finished) * 1000) / 10 : null,
+      created: {
+        total: createdTotal,
+        paid: created.paid ?? 0,
+        refunded: created.refunded ?? 0,
+        cancelled: created.cancelled ?? 0,
+        expired: created.expired ?? 0,
+        pending: created.pending ?? 0,
+      },
+    },
+    previous: prev,
+    change: { net: pctChange(now.net, prev.net), orders: pctChange(now.orders, prev.orders), payers: pctChange(now.payers, prev.payers) },
+    series,
+    packages: packages.map((p) => ({ id: p.id, name: p.name, priceVnd: num(p.price_vnd), orders: num(p.orders), revenue: num(p.revenue) })),
+    methods: methods.map((m) => ({ method: m.method, orders: num(m.orders), revenue: num(m.revenue) })),
+    payers: payers.map((p) => ({ id: p.id, displayName: p.display_name, email: p.email, orders: num(p.orders), revenue: num(p.revenue) })),
   });
 }

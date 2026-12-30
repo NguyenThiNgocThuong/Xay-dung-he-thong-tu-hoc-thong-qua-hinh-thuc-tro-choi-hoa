@@ -1,11 +1,11 @@
-# Study Garden
+# PomoGrow
 
 **Đề tài:** Xây dựng hệ thống khuyến khích tự học qua hình thức trò chơi hóa
 **Sinh viên:** Nguyễn Thị Ngọc Thương (110123053, DA23TTB) · **GVHD:** ThS. Phạm Thị Trúc Mai
 
 Ứng dụng web giúp người học tự đặt mục tiêu, học theo phiên Pomodoro và theo dõi tiến độ qua thú cưng ảo và khu vườn 3D. Mỗi phút học thật được quy đổi thành XP, xu, cấp độ và chuỗi ngày; thú cưng vui khỏe và cây lớn lên khi người học duy trì việc học, và suy giảm khi việc học bị gián đoạn.
 
-Hệ thống **không cung cấp nội dung học tập** (bài giảng, đề kiểm tra). Người học tự học ở nguồn ngoài; Study Garden giúp đặt mục tiêu, giữ nhịp học và tạo động lực.
+Hệ thống **không cung cấp nội dung học tập** (bài giảng, đề kiểm tra). Người học tự học ở nguồn ngoài; PomoGrow giúp đặt mục tiêu, giữ nhịp học và tạo động lực.
 
 ## Chức năng
 
@@ -16,7 +16,7 @@ Hệ thống **không cung cấp nội dung học tập** (bài giảng, đề k
 | Trò chơi hóa | XP, xu, cấp độ, chuỗi ngày học liên tục, lịch sử phần thưởng | 2 |
 | Thú cưng & khu vườn 3D | Thú cưng có độ no, tâm trạng, giai đoạn phát triển; khu vườn mở rộng theo cấp, cây lớn theo số phiên học | 3 |
 | Cửa hàng | Mua thức ăn, phụ kiện, hạt giống bằng xu; vật phẩm sở hữu, trang bị cho thú cưng; lịch sử giao dịch | 3 |
-| Quản trị | Quản lý vật phẩm và loại vật phẩm | 3 |
+| Quản trị | Quản lý danh mục vật phẩm có sẵn (giá, nội dung, mở/ngừng bán) | 3 |
 | Thống kê | Thống kê thời gian học theo ngày/tuần | 4 |
 
 ## Công nghệ
@@ -32,7 +32,7 @@ Hệ thống **không cung cấp nội dung học tập** (bài giảng, đề k
 
 Mô hình dữ liệu mức quan niệm (CDM) gồm **13 thực thể** đã chốt: Người Dùng, Vai Trò, Cấp Độ, Cài Đặt Pomodoro, Mục Tiêu, Nhiệm Vụ, Phiên Học, Phần Thưởng, Thú Cưng, Cây Trồng, Vật Phẩm, Loại Vật Phẩm, Giao Dịch Mua.
 
-![CDM Study Garden](docs/CDM_StudyGarden.png)
+![CDM PomoGrow](docs/CDM_StudyGarden.png)
 
 `database/schema.sql` gồm 15 bảng: 13 thực thể (users, roles, levels, pomodoro_settings, goals, tasks, study_sessions, rewards, item_categories, items, pets, plants, purchases) và 2 bảng nối là `inventories` (Sở hữu), `pet_items` (Trang bị).
 
@@ -80,11 +80,13 @@ Sao chép `server/.env.example` thành `server/.env`, chỉnh `DB_USER` / `DB_PA
    ```
    SMTP_USER=hopthugui@gmail.com
    SMTP_PASS=xxxx xxxx xxxx xxxx
-   MAIL_FROM="Study Garden <hopthugui@gmail.com>"
+   MAIL_FROM="PomoGrow <hopthugui@gmail.com>"
    ```
 4. Khởi động lại server, console hiện `[mail] Sẵn sàng gửi email từ ...` là được. Hiện `Không đăng nhập được SMTP (EAUTH)` là sai mật khẩu ứng dụng.
 
 Để trống `SMTP_USER`/`SMTP_PASS` thì không gửi email: liên kết được in ra console và trang web hiện nút "(Chưa cấu hình email) Mở liên kết..." để thử trên máy.
+
+**Nạp xu qua ZaloPay/MoMo sandbox:** không cần cấu hình gì (mặc định dùng khóa thử dùng chung, cần có mạng). Có khóa riêng thì điền `ZALOPAY_*`, `MOMO_*` trong `server/.env`. CSDL tạo trước đó phải chạy thêm `database/migrations/dot4_topup_gateway.sql` một lần. Không có tiền thật: chỉ dùng thẻ thử, không nhập thẻ thật. Với ZaloPay chọn "Thẻ/ tài khoản nội địa" rồi nhập `9704540000000062`, NGUYEN VAN A, 10/18, OTP `111111` ([thẻ thử khác](https://docs.zalopay.vn/docs/developer-tools/test-instructions/testing)). Sandbox MoMo hiện hay từ chối thẻ thử; cổng nào trục trặc thì chọn "Giả lập nhanh" để demo.
 
 ### 3. Chạy server
 ```bash
@@ -111,16 +113,16 @@ npm run dev                 # server :5000 + client :5173, Ctrl+C để dừng c
 **Xưởng Icon (tùy chọn):** icon 3D của vật phẩm và các nút nằm sẵn trong `client/public/icons/`. Muốn xem hoặc sửa thì mở `http://localhost:5173/icon-studio.html` khi client đang chạy. Sửa mô hình trong `client/src/iconStudio/icons.js`, rồi xuất lại cả bộ ảnh bằng `python scripts/export-icons.py` (cần Google Chrome).
 
 ## Đang có ở Đợt 3
-- Thú cưng (`/pet`) theo dữ liệu thật: bộ sưu tập bốn bé lông xù 3D mở khóa theo cấp: **Thỏ Cúc Họa Mi** (cấp 1, +10% XP mỗi phiên), **Cún Bông** (cấp 3, tưới cây thêm 1 lần mỗi phiên), **Bé Hamster** (cấp 6, +50% xu mỗi phiên), **Mèo Bông Tuyết** (cấp 9, thú cưng lớn nhanh hơn 50%). Bé đang mang theo ngồi học cùng ở trang Pomodoro và dùng kỹ năng của mình. Đổi tên, độ no giảm dần theo thời gian, tâm trạng theo việc học, cấp theo giờ học, nhận quà mốc cấp. Cho ăn bằng thức ăn trong kho, đeo/tháo phụ kiện (hiện trên mô hình 3D).
-- Khu vườn (`/garden`): cây lưu CSDL, kéo hạt từ túi đồ để gieo (cả khu chính và khu mở rộng đã mở), bấm vào cây để xem tình trạng hoặc nhổ. Mỗi phiên học hoàn thành tưới mọi cây và giúp thú cưng lớn thêm.
+- Thú cưng (`/pet`) theo dữ liệu thật: bộ sưu tập bốn bé lông xù 3D mở khóa theo cấp: **Thỏ Cúc Họa Mi** (cấp 1, +10% XP mỗi phiên), **Cún Bông** (cấp 3, thêm 2 giọt nước tưới mỗi 25 phút học), **Bé Hamster** (cấp 6, +50% xu mỗi phiên), **Mèo Bông Tuyết** (cấp 9, thú cưng lớn nhanh hơn 50%). Bé đang mang theo ngồi học cùng ở trang Pomodoro và dùng kỹ năng của mình. Đổi tên, độ no giảm dần theo thời gian, tâm trạng theo việc học, cấp theo giờ học, nhận quà mốc cấp. Cho ăn bằng thức ăn trong kho (bé còn non, dưới cấp 8, chỉ uống được sữa), đeo/tháo phụ kiện (hiện trên mô hình 3D).
+- Khu vườn (`/garden`): cây lưu CSDL, kéo hạt từ túi đồ để gieo (cả khu chính và khu mở rộng đã mở), bấm vào cây để xem tình trạng hoặc nhổ. Học thì được nước để tự tưới cây và giúp thú cưng lớn thêm; thưởng tính theo số phút học cộng dồn nên học một phiên dài hay nhiều phiên ngắn đều được như nhau, nghỉ đúng giờ vẫn giữ chuỗi.
 - Cửa hàng (`/shop`): mua thức ăn, phụ kiện, hạt giống bằng xu; kho đồ; lịch sử giao dịch.
-- Quản trị (`/admin`, tài khoản admin): thêm/sửa/xóa vật phẩm và loại vật phẩm, ngừng bán/mở bán.
+- Quản trị (`/admin`, tài khoản admin): sửa tên, mô tả, giá, độ no và mở/ngừng bán các vật phẩm có sẵn. Vật phẩm mới gắn với mô hình 3D trong code nên do lập trình viên thêm.
 
 ## Đang có ở Đợt 2
-- Đăng ký, đăng nhập (JWT), xác minh email, quên/đặt lại/đổi mật khẩu. Liên kết xác minh và đặt lại mật khẩu được gửi tới Gmail thật (cấu hình SMTP ở bước 2 phần Cài đặt).
+- Đăng ký, đăng nhập (JWT), xác minh email, quên/đặt lại/đổi mật khẩu. Mã xác minh email (6 chữ số, nhập ở trang Xác minh email) và liên kết đặt lại mật khẩu được gửi tới Gmail thật (cấu hình SMTP ở bước 2 phần Cài đặt).
 - Hồ sơ và cài đặt Pomodoro (`/profile`): tên, mục tiêu phút mỗi ngày, thời lượng học/nghỉ, tiếng chuông, đổi mật khẩu, lịch sử phần thưởng.
 - Mục tiêu và nhiệm vụ (`/study`): thêm/sửa/xóa, đánh dấu xong; đồng hồ Pomodoro tạo phiên học thật, gắn được vào nhiệm vụ, tải lại trang vẫn giữ phiên đang chạy.
-- XP, xu, cấp độ, chuỗi ngày và phần thưởng tính ở server (xem CLAUDE.md, mục Luật trò chơi hóa).
+- XP, xu, cấp độ, chuỗi ngày và phần thưởng tính ở server (các hằng số nằm trong `server/src/config/gamification.config.js`).
 
 ## Đang có ở Đợt 1
 - Trang chủ hiển thị trạng thái API/CSDL.

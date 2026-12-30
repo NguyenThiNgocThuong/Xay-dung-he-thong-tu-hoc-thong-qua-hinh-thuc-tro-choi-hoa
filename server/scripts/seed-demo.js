@@ -26,7 +26,7 @@ const demoUsers = [
     ],
     // Kho đồ, ghi kèm giao dịch mua tương ứng để có lịch sử
     purchases: [
-      { item: 'food_apple', quantity: 3 },
+      { item: 'food_milk', quantity: 3 },
       { item: 'food_cookie', quantity: 1 },
       { item: 'seed_sunflower', quantity: 2 },
       { item: 'seed_tulip', quantity: 2 },

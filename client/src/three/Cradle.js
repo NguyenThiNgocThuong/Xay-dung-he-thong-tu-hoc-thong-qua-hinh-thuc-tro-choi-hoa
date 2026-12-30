@@ -110,7 +110,8 @@ export function createCradle(species = 'bunny') {
   if (L.face) mesh(head, new THREE.SphereGeometry(HEAD_R * 0.82, 24, 16), std(L.face, { roughness: 0.95 }), [0, -0.05, 0.08], [0, 0, 0], [1, 0.8, 0.85]);
   // mắt nhắm: hai vòng cung tối
   const lid = std('#3a2a33', { roughness: 0.5 });
-  for (const s of [-1, 1]) mesh(head, new THREE.TorusGeometry(0.045, 0.011, 6, 16, Math.PI), lid, [s * 0.1, 0.0, HEAD_R * 0.93], [0, 0, Math.PI]);
+  // eyes: chỗ hai mắt để Pet.jsx vẽ nước mắt khi bé buồn
+  const eyes = [-1, 1].map((s) => mesh(head, new THREE.TorusGeometry(0.045, 0.011, 6, 16, Math.PI), lid, [s * 0.1, 0.0, HEAD_R * 0.93], [0, 0, Math.PI]));
   const blush = std('#ff9eb8', { roughness: 1, transparent: true, opacity: 0.8 });
   for (const s of [-1, 1]) mesh(head, new THREE.SphereGeometry(0.05, 12, 8), blush, [s * 0.16, -0.06, HEAD_R * 0.84], [0, 0, 0], [1, 0.6, 0.3]);
   mesh(head, new THREE.SphereGeometry(0.022, 10, 8), std('#ff8fa8', { roughness: 0.4 }), [0, -0.05, HEAD_R * 0.98], [0, 0, 0], [1.2, 0.8, 0.8]);
@@ -161,5 +162,5 @@ export function createCradle(species = 'bunny') {
     });
   }
   update(0);
-  return { root, head, update };
+  return { root, head, eyes, update };
 }

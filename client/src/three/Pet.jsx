@@ -1,6 +1,6 @@
 import { stageLook } from './stageLook.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Box3, CanvasTexture, Group, Shape, Vector3 } from 'three';
+import { Box3, CanvasTexture, Group, SRGBColorSpace, Shape, Vector3 } from 'three';
 import { createPortal, useFrame } from '@react-three/fiber';
 import { createBunny } from './Bunny.js';
 import { createPuppy } from './Puppy.js';
@@ -16,6 +16,7 @@ const NECK_BUILD = { acc_scarf: createScarf, acc_poncho: createPoncho, acc_bell:
 const BACK_WEAR = new Set(['acc_backpack', 'acc_wings']);
 const NECK_WEAR = new Set(Object.keys(NECK_BUILD));
 import { clearPath, newWanderState, pickTarget, stepWander, wrapAngle } from './wander.js';
+import { REACTIONS, easeInOut, touchPart } from './petReactions.js';
 
 // Thú cưng: giai đoạn trứng là quả trứng low-poly, khi nở thành loài người dùng đã chọn (pets.species):
 //   bunny = "Thỏ Cúc Họa Mi" (three/Bunny.js: thỏ trắng lông xù, áo len xanh, từ teen ôm bó cúc họa mi)
@@ -89,12 +90,15 @@ const FIT = {
 // và số đo phụ kiện (FIT)
 const SPECIES = {
   // mouth: chỗ đặt món ăn khi bé ăn (tọa độ chưa thu phóng, tính từ chân, phía trước mặt)
-  bunny: { create: createBunny, scale: { baby: 0.48, teen: 0.6, adult: 0.7 }, fit: FIT.bunny, mouth: { y: 1.3, z: 1.15 } },
+  // touch: hình khối để đoán bộ phận được chạm (petReactions.touchPart): bán kính đầu, độ cao chân, z phía sau thân
+  // signY: độ cao bong bóng thèm ăn / mây mưa (MoodSign) trên tâm đầu, chưa thu phóng (thỏ phải cao hơn đôi tai)
+  bunny: { create: createBunny, scale: { baby: 0.48, teen: 0.6, adult: 0.7 }, fit: FIT.bunny, mouth: { y: 1.3, z: 1.15 }, touch: { headR: 0.66, footY: 0.3, backZ: -0.32 }, signY: 1.75 },
   // carry: chỗ ngậm bóng khi chơi Ném bóng (tọa độ chưa thu phóng, tính từ chân, phía trước mặt)
-  dog: { create: createPuppy, scale: { baby: 0.62, teen: 0.76, adult: 0.88 }, fit: FIT.dog, carry: { y: 1.2, z: 0.82 }, mouth: { y: 1.25, z: 1.35 } },
-  cat: { create: createCat, scale: { baby: 0.55, teen: 0.66, adult: 0.76 }, fit: FIT.cat, mouth: { y: 1.25, z: 1.5 } },
+  dog: { create: createPuppy, scale: { baby: 0.62, teen: 0.76, adult: 0.88 }, fit: FIT.dog, carry: { y: 1.2, z: 0.82 }, mouth: { y: 1.25, z: 1.35 }, touch: { headR: 0.65, footY: 0.45, backZ: -0.45 }, signY: 1.25 },
+  cat: { create: createCat, scale: { baby: 0.55, teen: 0.66, adult: 0.76 }, fit: FIT.cat, mouth: { y: 1.25, z: 1.5 }, touch: { headR: 0.62, footY: 0.42, backZ: -0.45 }, signY: 1.2 },
   // hamster thu nhỏ còn một nửa (trước là 0.58/0.7/0.82) cho đúng dáng chuột con
-  hamster: { create: createHamster, scale: { baby: 0.29, teen: 0.35, adult: 0.41 }, fit: FIT.hamster, mouth: { y: 0.75, z: 1.55 } },
+  // hamster: "đầu" là cả khối tròn (nhóm face ở tâm thân) nên bán kính lớn
+  hamster: { create: createHamster, scale: { baby: 0.29, teen: 0.35, adult: 0.41 }, fit: FIT.hamster, mouth: { y: 0.75, z: 1.55 }, touch: { headR: 0.8, footY: 0.14, backZ: -0.5 }, signY: 1.35 },
 };
 const speciesOf = (species) => SPECIES[species] ?? SPECIES.bunny;
 
@@ -341,7 +345,7 @@ function Accessory({ kind }) {
 // Thú cưng lông xù dựng một lần cho mỗi loài; giai đoạn, tâm trạng chỉ đổi trạng thái bên trong (không dựng lại lông)
 // play = { id, n }: trò chơi vừa chọn ở khay "Chơi" (n tăng mỗi lần bấm để chọn lại cùng trò vẫn chạy);
 // modelRef: cho Wanderer gọi động tác của mô hình (cún vẫy đuôi khi tha bóng về)
-function FluffyPet({ species, stage, mood, accessories, excited, play, modelRef, eating }) {
+function FluffyPet({ species, stage, mood, hungry, accessories, excited, play, modelRef, eating, react, onTouch, holdRef }) {
   const nod = useRef();
   const eatStart = useRef(-1);
   useEffect(() => {
@@ -360,8 +364,20 @@ function FluffyPet({ species, stage, mood, accessories, excited, play, modelRef,
   }, [bunny, play?.n]);
   useEffect(() => bunny.setMood(mood), [bunny, mood]);
   useEffect(() => bunny.setStage(stage), [bunny, stage]);
+  const reaction = useReaction(bunny, react, holdRef);
+  const moodTimer = useRef(3);
   useFrame((state, dt) => {
+    reaction.restore();
     bunny.update(Math.min(dt, 0.05), state.clock.elapsedTime, { excited, pointer: state.pointer, camera: state.camera });
+    // đói/buồn: vài giây bé lại diễn một lần (bụng sôi run run / thở dài gục người) cho dễ thấy
+    if ((mood === 'hungry' || mood === 'sad') && !reaction.busy()) {
+      moodTimer.current -= dt;
+      if (moodTimer.current <= 0) {
+        reaction.start(mood, false);
+        moodTimer.current = 5 + Math.random() * 4;
+      }
+    }
+    reaction.frame(Math.min(dt, 0.05));
     // đang ăn: chồm người tới trước và gật xuống ở mỗi miếng gặm
     if (!nod.current) return;
     const t = eatStart.current < 0 ? -1 : performance.now() / 1000 - eatStart.current;
@@ -373,15 +389,23 @@ function FluffyPet({ species, stage, mood, accessories, excited, play, modelRef,
   });
 
   return (
+    <group ref={reaction.base}>
+    <EmojiBurst burst={reaction.burst} />
+    <MoodSign mood={eating ? 'normal' : mood} hungry={!eating && hungry} model={bunny} base={reaction.base} lift={kind.signY * (kind.scale[stage] ?? kind.scale.adult)} food={stage === 'baby' ? 'food_milk' : MOOD_FOOD[species] ?? 'food_feast'} size={kind.scale[stage] ?? kind.scale.adult} />
     <group scale={kind.scale[stage] ?? kind.scale.adult}>
       {eating && <EatingFood eating={eating} at={kind.mouth} scale={kind.scale[stage] ?? kind.scale.adult} />}
+      <group ref={reaction.pose}>
       <group ref={nod}>
       <primitive
         object={bunny.root}
         onClick={(e) => {
+          // chạm vào bé: đoán bộ phận được chạm (đầu, tai, mặt, bụng, lưng/đuôi, chân) để phản ứng tương ứng
           e.stopPropagation();
-          bunny.hop(); // chạm vào thú cưng thì nó nhảy
-          bunny.wave();
+          const p = bunny.root.worldToLocal(e.point.clone());
+          const h = bunny.root.worldToLocal(bunny.head.getWorldPosition(new Vector3()));
+          const part = touchPart(p, h, kind.touch);
+          reaction.start(part);
+          onTouch?.(part);
         }}
       />
       {/* Phụ kiện (mỗi chỗ đeo một món) gắn vào nhóm đầu nên lắc lư, cúi theo đầu */}
@@ -393,8 +417,310 @@ function FluffyPet({ species, stage, mood, accessories, excited, play, modelRef,
       {/* Dấu hiệu giai đoạn (lọn tóc, yếm, lá mầm) cũng gắn vào đầu để chuyển động theo đầu */}
       {createPortal(<StageMarks species={species} stage={stage} fit={kind.fit} accessories={accessories} headK={stageLook(stage).head} />, bunny.head)}
       </group>
+      </group>
+    </group>
     </group>
   );
+}
+
+// Chạy một phản ứng (petReactions.REACTIONS) trên mô hình: lắc/nhảy/xoay cả thân qua nhóm `pose`, nghiêng đầu, gọi động tác
+// sẵn có của mô hình và bắn emoji quanh đầu. react = { kind, n }: lệnh từ ngoài (ăn mừng thành tích), n tăng mỗi lần.
+// holdRef: ghi thời điểm phản ứng kết thúc để Wanderer cho bé đứng lại quay mặt ra người xem trong lúc diễn.
+// restore() gọi TRƯỚC model.update, frame(dt) gọi SAU: độ nghiêng đầu cộng thêm được gỡ ra trước khi mô hình tự đặt đầu
+// (mô hình nào không tự đặt lại góc đầu mỗi khung hình cũng không bị cộng dồn).
+function useReaction(model, react, holdRef) {
+  const pose = useRef();
+  const base = useRef();
+  const act = useRef(null);
+  const headOff = useRef(0);
+  const [burst, setBurst] = useState(null);
+  // hold: bé đứng lại quay mặt ra người xem trong lúc diễn (tâm trạng đói/buồn tự diễn thì không cần)
+  const start = (kind, hold = true) => {
+    const def = REACTIONS[kind];
+    if (!def) return;
+    act.current = { def, t: 0, burst: false };
+    def.start?.(model);
+    if (holdRef && hold) holdRef.current = performance.now() + def.dur * 1000;
+  };
+  useEffect(() => {
+    if (react) start(react.kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [react?.n]);
+  const restore = () => {
+    model.head.rotation.z -= headOff.current;
+    headOff.current = 0;
+  };
+  const frame = (dt) => {
+    const g = pose.current;
+    const a = act.current;
+    if (!g) return;
+    if (!a) {
+      if (g.position.y || g.rotation.y || g.rotation.z || g.rotation.x || g.scale.y !== 1) {
+        g.position.set(0, 0, 0);
+        g.rotation.set(0, 0, 0);
+        g.scale.set(1, 1, 1);
+      }
+      return;
+    }
+    a.t += dt;
+    const k = Math.min(1, a.t / a.def.dur);
+    const p = a.def.pose(k, a.t, easeInOut(k));
+    g.position.set(0, p.y ?? 0, 0);
+    g.rotation.set(p.rx ?? 0, p.ry ?? 0, p.rz ?? 0);
+    g.scale.set(p.sx ?? 1, p.sy ?? 1, p.sx ?? 1);
+    headOff.current = p.headZ ?? 0;
+    model.head.rotation.z += headOff.current;
+    // emoji bay ra quanh đầu (một lần mỗi phản ứng, có thể trễ một chút như lúc hắt xì)
+    if (!a.burst && a.def.burst && k >= (a.def.burst.at ?? 0) && base.current) {
+      a.burst = true;
+      const at = base.current.worldToLocal(model.head.getWorldPosition(new Vector3()));
+      setBurst({ list: a.def.burst.list, n: a.def.burst.n, at: [at.x, at.y + 0.15, at.z], k: performance.now() });
+    }
+    if (k >= 1) act.current = null;
+  };
+  return { pose, base, burst, start, restore, frame, busy: () => Boolean(act.current) };
+}
+
+// Dấu hiệu tâm trạng lơ lửng trên đầu bé (không dùng chữ): đói = đám mây suy nghĩ có icon 3D món bé thèm (cùng ảnh với
+// cửa hàng), phập phồng; buồn = đám mây mưa nhỏ, giọt mưa rơi xuống đầu. Vị trí bám theo đầu bé mỗi khung hình.
+// Vẽ đè lên mọi thứ (depthTest tắt) để mũ, vương miện hay cỏ không che mất.
+const MOOD_FOOD = { bunny: 'food_carrot', dog: 'food_bone', hamster: 'food_seeds', cat: 'food_fish' };
+const MOOD_FOOD_EMOJI = { food_carrot: '🥕', food_bone: '🦴', food_seeds: '🌻', food_fish: '🐟', food_milk: '🍼' };
+const BUBBLE_TEX = new Map();
+// Đám mây suy nghĩ trắng viền hồng (mép gợn nhiều vòng tròn), giữa là icon món ăn; key rỗng = chấm tròn nhỏ dẫn lên mây
+function bubbleTexture(key) {
+  if (BUBBLE_TEX.has(key)) return BUBBLE_TEX.get(key);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const puffs = key
+    ? Array.from({ length: 9 }, (_, i) => {
+        const a = (i / 9) * Math.PI * 2;
+        return [128 + Math.cos(a) * 78, 128 + Math.sin(a) * 66, 44];
+      }).concat([[128, 128, 92]])
+    : [[128, 128, 108]];
+  // viền: vẽ các vòng hồng to hơn trước, rồi phủ trắng lên để chỉ còn đường viền ngoài
+  g.fillStyle = '#f2a7c0';
+  for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r + 9, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = '#ffffff';
+  for (const [x, y, r] of puffs) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  if (key) {
+    const emoji = () => {
+      g.font = '120px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(MOOD_FOOD_EMOJI[key] ?? '🍖', 128, 138);
+      tex.needsUpdate = true;
+    };
+    const img = new Image();
+    img.onload = () => {
+      g.drawImage(img, 128 - 96, 128 - 96, 192, 192);
+      tex.needsUpdate = true;
+    };
+    img.onerror = emoji; // chưa có ảnh icon thì dùng emoji
+    img.src = `/icons/${key}@256.webp`;
+  }
+  BUBBLE_TEX.set(key, tex);
+  return tex;
+}
+// Bé buồn thì khóc (không dùng mây mưa): mỗi mắt có dòng lệ lấp lánh dưới mí và từng giọt to lăn xuống má rồi rơi
+// tách xuống đất. Vị trí mắt lấy từ model.eyes mỗi khung hình nên nước mắt bám theo đầu khi bé cúi, quay, nấc.
+const TEARS_PER_EYE = 3;
+const TEAR_TEX = {};
+// Giọt nước mắt vẽ canvas: hình giọt xanh nhạt viền đậm, có đốm sáng (rõ hơn emoji 💧 ở cỡ nhỏ)
+function tearTexture(kind) {
+  if (TEAR_TEX[kind]) return TEAR_TEX[kind];
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = kind === 'stream' ? 192 : 96;
+  const g = c.getContext('2d');
+  if (kind === 'stream') {
+    // dòng lệ dọc má: dải bo tròn, đậm ở trên, nhạt dần xuống dưới
+    const grad = g.createLinearGradient(0, 0, 0, 192);
+    grad.addColorStop(0, 'rgba(120,200,255,0.95)');
+    grad.addColorStop(1, 'rgba(160,220,255,0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.roundRect(18, 4, 28, 184, 14);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.fillRect(25, 14, 6, 70);
+  } else {
+    g.beginPath();
+    g.moveTo(32, 4);
+    g.bezierCurveTo(40, 30, 58, 46, 58, 64);
+    g.arc(32, 64, 26, 0, Math.PI);
+    g.bezierCurveTo(6, 46, 24, 30, 32, 4);
+    g.fillStyle = '#7cc8ff';
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = '#2f8fdc';
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    g.beginPath();
+    g.ellipse(23, 60, 6, 10, -0.3, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  TEAR_TEX[kind] = tex;
+  return tex;
+}
+function Tears({ model, base, size }) {
+  const streams = useRef([]);
+  const drops = useRef([]);
+  const eye = useMemo(() => new Vector3(), []);
+  const head = useMemo(() => new Vector3(), []);
+  const cam = useMemo(() => new Vector3(), []);
+  const eyes = model.eyes ?? [];
+  const drop = Math.max(0.08, 0.13 * size); // cỡ giọt theo cỡ bé
+  useFrame(({ clock, camera }) => {
+    if (!base.current) return;
+    const t = clock.elapsedTime;
+    base.current.worldToLocal(model.head.getWorldPosition(head));
+    base.current.worldToLocal(cam.copy(camera.position));
+    eyes.forEach((e, side) => {
+      base.current.worldToLocal(e.getWorldPosition(eye));
+      // đẩy nhẹ về phía người xem để nước mắt nằm trên lớp lông, không bị lông che
+      const toCam = cam.clone().sub(eye).normalize().multiplyScalar(0.05 * size + 0.03);
+      const out = Math.sign(eye.x - head.x) || (side ? 1 : -1); // giọt chảy chếch ra phía má ngoài
+      const st = streams.current[side];
+      if (st) {
+        const len = drop * 2.4;
+        st.position.set(eye.x + toCam.x + out * drop * 0.15, eye.y + toCam.y - len * 0.45, eye.z + toCam.z);
+        st.scale.set(drop * 0.75, len * (0.9 + Math.sin(t * 6 + side) * 0.1), 1);
+      }
+      for (let i = 0; i < TEARS_PER_EYE; i++) {
+        const d = drops.current[side * TEARS_PER_EYE + i];
+        if (!d) continue;
+        const k = (t * 0.75 + i / TEARS_PER_EYE + side * 0.17) % 1;
+        // 0–0.45: lăn chậm xuống má; sau đó rơi nhanh dần xuống đất và mờ đi
+        const slide = Math.min(k / 0.45, 1);
+        const fall = Math.max(0, (k - 0.45) / 0.55);
+        const y = eye.y - slide * drop * 2.2 - fall * fall * Math.max(0, eye.y - drop * 2.2 - 0.03);
+        d.position.set(eye.x + toCam.x + out * (slide * drop * 0.5 + fall * drop * 0.6), y + toCam.y, eye.z + toCam.z);
+        const s = drop * (0.7 + slide * 0.5) * (fall > 0.9 ? 1.6 : 1); // chạm đất thì bẹt ra
+        d.scale.set(fall > 0.9 ? s * 1.4 : s, fall > 0.9 ? s * 0.5 : s * 1.3, 1);
+        d.material.opacity = fall > 0.9 ? (1 - fall) * 10 : 1;
+      }
+    });
+  });
+  return (
+    <>
+      {eyes.map((_, side) => (
+        <sprite key={`s${side}`} ref={(o) => (streams.current[side] = o)} renderOrder={19}>
+          <spriteMaterial map={tearTexture('stream')} transparent depthWrite={false} />
+        </sprite>
+      ))}
+      {eyes.flatMap((_, side) =>
+        Array.from({ length: TEARS_PER_EYE }, (__, i) => (
+          <sprite key={`${side}-${i}`} ref={(o) => (drops.current[side * TEARS_PER_EYE + i] = o)} renderOrder={20}>
+            <spriteMaterial map={tearTexture('drop')} transparent depthWrite={false} />
+          </sprite>
+        )),
+      )}
+    </>
+  );
+}
+
+function MoodSign({ mood, hungry: starving = false, model, base, lift, food, size = 0.6 }) {
+  const g = useRef();
+  const at = useMemo(() => new Vector3(), []);
+  // buồn được ưu tiên trong tâm trạng, nhưng bé buồn mà độ no thấp (starving) vẫn hiện đám mây món ăn bên cạnh nước mắt
+  const sad = mood === 'sad';
+  const hungry = mood === 'hungry' || (starving && mood !== 'happy');
+  const food_ = useRef();
+  useFrame(({ clock }) => {
+    if (!g.current || !base.current) return;
+    const t = clock.elapsedTime;
+    base.current.worldToLocal(model.head.getWorldPosition(at));
+    g.current.position.set(at.x, at.y + lift + Math.sin(t * 2) * 0.05, at.z);
+    if (food_.current) food_.current.scale.setScalar(1 + Math.sin(t * 5) * 0.06);
+  });
+  if (!hungry && !sad) return null;
+  return (
+    <>
+      {sad && <Tears model={model} base={base} size={size} />}
+      {hungry && (
+        <group ref={g}>
+          {/* bong bóng suy nghĩ lệch sang một bên đầu: hai chấm nhỏ dẫn lên bong bóng lớn có món ăn */}
+          <sprite position={[0.16, -0.3, 0]} scale={0.09} renderOrder={20}>
+            <spriteMaterial map={bubbleTexture('')} transparent depthWrite={false} depthTest={false} />
+          </sprite>
+          <sprite position={[0.3, -0.12, 0]} scale={0.15} renderOrder={20}>
+            <spriteMaterial map={bubbleTexture('')} transparent depthWrite={false} depthTest={false} />
+          </sprite>
+          <sprite ref={food_} position={[0.72, 0.36, 0]} renderOrder={20}>
+            <spriteMaterial map={bubbleTexture(food)} transparent depthWrite={false} depthTest={false} />
+          </sprite>
+        </group>
+      )}
+    </>
+  );
+}
+
+// Emoji bay lên rồi mờ dần (tim khi xoa đầu, pháo giấy khi xong mục tiêu...): bộ sprite dùng lại, texture vẽ emoji lên canvas
+const EMOJI_TEX = new Map();
+function emojiTexture(ch) {
+  if (EMOJI_TEX.has(ch)) return EMOJI_TEX.get(ch);
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.font = '96px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(ch, 64, 70);
+  const tex = new CanvasTexture(c);
+  tex.colorSpace = SRGBColorSpace;
+  EMOJI_TEX.set(ch, tex);
+  return tex;
+}
+const BURST_POOL = 14;
+function EmojiBurst({ burst }) {
+  const sprites = useRef([]);
+  const parts = useRef([]);
+  useEffect(() => {
+    if (!burst) return;
+    const [x, y, z] = burst.at;
+    parts.current = Array.from({ length: Math.min(burst.n, BURST_POOL) }, (_, i) => ({
+      p: new Vector3(x + (Math.random() - 0.5) * 0.3, y, z + (Math.random() - 0.5) * 0.3),
+      v: new Vector3((Math.random() - 0.5) * 1.6, 1.1 + Math.random() * 0.9, 0.3 + (Math.random() - 0.5) * 0.8),
+      age: -i * 0.07, // bay ra lần lượt
+      life: 1.3 + Math.random() * 0.6,
+      size: 0.22 + Math.random() * 0.12,
+    }));
+    sprites.current.forEach((s, i) => {
+      if (!s || !parts.current[i]) return;
+      s.material.map = emojiTexture(burst.list[i % burst.list.length]);
+      s.material.needsUpdate = true;
+    });
+  }, [burst]);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    sprites.current.forEach((s, i) => {
+      const q = parts.current[i];
+      if (!s) return;
+      if (!q || q.age > q.life) {
+        s.visible = false;
+        return;
+      }
+      q.age += dt;
+      s.visible = q.age > 0 && q.age < q.life;
+      if (!s.visible) return;
+      q.v.y -= 0.9 * dt; // bay chậm dần
+      q.p.addScaledVector(q.v, dt);
+      s.position.copy(q.p);
+      s.scale.setScalar(q.size * Math.min(1, q.age / 0.15) * (1 + 0.12 * Math.sin(q.age * 9)));
+      s.material.opacity = Math.min(1, (q.life - q.age) / 0.4);
+    });
+  });
+  return Array.from({ length: BURST_POOL }, (_, i) => (
+    <sprite key={i} ref={(s) => (sprites.current[i] = s)} visible={false} renderOrder={5}>
+      <spriteMaterial transparent depthWrite={false} />
+    </sprite>
+  ));
 }
 
 // Món ăn bé đang ăn (prop `eating` = { key: model_key, n }): dựng đúng mô hình 3D của icon món đó (Xưởng Icon, tải động
@@ -441,8 +767,15 @@ function EatingFood({ eating, at, scale = 1 }) {
     const target = bitten === 0 ? 1 : bitten === 1 ? 0.7 : bitten === 2 ? 0.42 : 0;
     const cur = holder.current.scale.x;
     const s = Math.max(0, cur + (target * pop - cur) * 0.25);
-    holder.current.scale.setScalar(s);
-    holder.current.rotation.y = Math.sin(t * 2) * 0.25;
+    const milk = obj.getObjectByName('milk');
+    if (milk) {
+      // bình sữa: giữ nguyên cỡ, nghiêng núm về phía miệng và mực sữa hạ dần sau mỗi ngụm
+      holder.current.scale.setScalar(Math.min(pop, Math.max(0, (EAT_SECONDS - t) / 0.2)));
+      holder.current.rotation.z = 1.0 * Math.min(1, t / 0.6);
+      holder.current.position.set(-0.02 / scale, -0.2 / scale, 0.1 / scale); // hạ bình để núm vừa chạm miệng
+      milk.scale.y += ([1, 0.66, 0.33, 0.02][bitten] - milk.scale.y) * 0.12;
+    } else holder.current.scale.setScalar(s);
+    holder.current.rotation.y = Math.sin(t * 2) * (milk ? 0.08 : 0.25);
     holder.current.visible = t < EAT_SECONDS;
     // vụn bắn ra ở mỗi miếng gặm, rơi xuống rồi mờ dần
     crumbs.current.forEach((m, i) => {
@@ -464,7 +797,7 @@ function EatingFood({ eating, at, scale = 1 }) {
       {Array.from({ length: 15 }, (_, i) => (
         <mesh key={i} ref={(m) => (crumbs.current[i] = m)} visible={false}>
           <icosahedronGeometry args={[0.035, 0]} />
-          <meshStandardMaterial color={i % 3 ? '#e6b36a' : '#ffffff'} roughness={0.8} />
+          <meshStandardMaterial color={i % 3 && eating.key !== 'food_milk' ? '#e6b36a' : '#ffffff'} roughness={0.8} />
         </mesh>
       ))}
     </group>
@@ -472,13 +805,31 @@ function EatingFood({ eating, at, scale = 1 }) {
 }
 
 // Giai đoạn đầu (stage 'egg'): bé con ngủ trong giỏ mây (Cradle.js). Chỉ đội được đồ trên đầu/mặt (cổ, người nằm dưới chăn)
-function EggPet({ species, accessories, excited, eating }) {
+function EggPet({ species, mood, hungry, accessories, excited, eating, react, onTouch, holdRef }) {
   const cradle = useMemo(() => createCradle(species), [species]);
-  useFrame(({ clock }) => cradle.update(clock.getElapsedTime(), excited));
+  const reaction = useReaction(cradle, react, holdRef);
+  useFrame(({ clock }, dt) => {
+    reaction.restore();
+    cradle.update(clock.getElapsedTime(), excited);
+    reaction.frame(Math.min(dt, 0.05));
+  });
   const worn = accessories.filter((a) => wardrobeGroupOf(a) === 'head');
   return (
+    <group ref={reaction.base}>
+    <EmojiBurst burst={reaction.burst} />
+    <MoodSign mood={eating ? 'normal' : mood} hungry={!eating && hungry} model={cradle} base={reaction.base} lift={0.75} food="food_milk" size={0.45} />
     <group scale={EGG_SCALE}>
-      <primitive object={cradle.root} />
+      <group ref={reaction.pose}>
+        <primitive
+          object={cradle.root}
+          onClick={(e) => {
+            // bé đang ngủ trong giỏ: chạm chỗ nào giỏ cũng đung đưa nhè nhẹ
+            e.stopPropagation();
+            reaction.start('cradle');
+            onTouch?.('cradle');
+          }}
+        />
+      </group>
       {eating && <EatingFood eating={eating} at={{ y: 0.78, z: 0.55 }} scale={EGG_SCALE} />}
       {worn.length > 0 &&
         createPortal(
@@ -489,6 +840,7 @@ function EggPet({ species, accessories, excited, eating }) {
           </group>,
           cradle.head,
         )}
+    </group>
     </group>
   );
 }
@@ -544,7 +896,7 @@ function NoCastShadow({ children }) {
 
 // stay = true: thôi đi dạo, về chỗ đứng ban đầu (nếu đi thẳng tới được) rồi đứng yên quay mặt ra người xem
 // freeze = true: dừng ngay tại chỗ và quay mặt ra người xem (đang ăn)
-function Wanderer({ area, home, mood, excited, play, carry, modelRef, blob = 0, stay = false, freeze = false, trackRef, children }) {
+function Wanderer({ area, home, mood, excited, play, carry, modelRef, blob = 0, stay = false, freeze: frozen = false, holdRef, trackRef, children }) {
   const outer = useRef();
   useEffect(() => {
     if (trackRef) trackRef.current = outer.current; // cho camera "Nhìn gần bé" bám theo chỗ bé đang đứng
@@ -626,6 +978,8 @@ function Wanderer({ area, home, mood, excited, play, carry, modelRef, blob = 0, 
     const dt = Math.min(delta, 0.05);
     const s = st.current;
     const fetching = updateFetch(g, dt);
+    // đang ăn, hoặc đang diễn phản ứng (được chạm, ăn mừng): đứng lại quay mặt ra người xem
+    const freeze = frozen || (holdRef?.current ?? 0) > performance.now();
     // Mô hình đang làm động tác tại chỗ (mèo đang ngồi): dừng bước, quay mặt về phía người xem
     const seated = modelRef?.current?.holding?.() ?? false;
     if (seated) {
@@ -690,21 +1044,24 @@ function Wanderer({ area, home, mood, excited, play, carry, modelRef, blob = 0, 
 // eating = { key, n }: bé đang ăn món có model_key `key` (mỗi lần cho ăn n tăng)
 // stay: đang đi dạo thì về chỗ đứng và đứng yên (mở tủ đồ, xem quà, hoặc người dùng tắt đi dạo)
 // trackRef: ref nhận nhóm đang mang bé (đi dạo thì vị trí đổi liên tục), để camera bám theo
-export default function Pet({ species = 'bunny', stage = 'baby', mood = 'normal', accessories = [], excited = false, play = null, position = [0, 0, 0], wander = null, blobShadow = false, stay = false, eating = null, trackRef }) {
+// react = { kind, n }: diễn một phản ứng ăn mừng (petReactions.REACTIONS: session, task, goal, level, streak, harvest, order)
+// onTouch(part): người dùng vừa chạm vào bé ở bộ phận `part` (head, ears, face, belly, back, feet; bé sơ sinh: cradle)
+export default function Pet({ species = 'bunny', stage = 'baby', mood = 'normal', hungry = false, accessories = [], excited = false, play = null, position = [0, 0, 0], wander = null, blobShadow = false, stay = false, eating = null, react = null, onTouch, trackRef }) {
   const modelRef = useRef(null);
+  const holdRef = useRef(0);
   const kind = speciesOf(species);
   const body =
     stage === 'egg' ? (
-      <EggPet species={species} accessories={accessories} excited={excited} eating={eating} />
+      <EggPet species={species} mood={mood} hungry={hungry} accessories={accessories} excited={excited} eating={eating} react={react} onTouch={onTouch} holdRef={holdRef} />
     ) : (
-      <FluffyPet key={species} species={species} stage={stage} mood={mood} accessories={accessories} eating={eating} excited={excited} play={play} modelRef={modelRef} />
+      <FluffyPet key={species} species={species} stage={stage} mood={mood} hungry={hungry} accessories={accessories} eating={eating} excited={excited} play={play} modelRef={modelRef} react={react} onTouch={onTouch} holdRef={holdRef} />
     );
   // Trứng chưa nở thì không đi lại được
   if (wander && stage !== 'egg') {
     const scale = kind.scale[stage] ?? kind.scale.adult;
     const carry = kind.carry && { y: kind.carry.y * scale, z: kind.carry.z * scale };
     return (
-      <Wanderer area={wander} home={position} stay={stay} freeze={Boolean(eating)} mood={mood} excited={excited} play={play} carry={carry} modelRef={modelRef} blob={blobShadow ? scale * 1.25 : 0} trackRef={trackRef}>
+      <Wanderer area={wander} home={position} stay={stay} freeze={Boolean(eating)} holdRef={holdRef} mood={mood} excited={excited} play={play} carry={carry} modelRef={modelRef} blob={blobShadow ? scale * 1.25 : 0} trackRef={trackRef}>
         {body}
       </Wanderer>
     );

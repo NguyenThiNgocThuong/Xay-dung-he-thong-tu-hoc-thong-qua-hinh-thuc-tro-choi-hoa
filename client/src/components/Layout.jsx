@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router';
 import PageLoading from './PageLoading.jsx';
 import { useAuth, useStats } from '../context/AuthContext.jsx';
 import ThemeToggle from './ThemeToggle.jsx';
+import Logo from './Logo.jsx';
 import { UiIcon } from './ItemIcon.jsx';
 import { useState } from 'react';
 import * as usersApi from '../api/users.api.js';
@@ -15,6 +16,7 @@ const NAV = [
   { to: '/pet', label: 'Thú cưng' },
   { to: '/garden', label: 'Khu vườn' },
   { to: '/shop', label: 'Cửa hàng' },
+  { to: '/leaderboard', label: 'Xếp hạng' },
   { to: '/profile', label: 'Hồ sơ' },
 ];
 // Tài khoản quản trị chỉ có các mục quản trị, không có phần dành cho người học
@@ -25,7 +27,7 @@ function AdminTopBar() {
   const { user } = useAuth();
   return (
     <div className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 bg-ink-900 px-5 text-base font-extrabold md:px-8">
-      <span className="shrink-0">🌱 Study Garden</span>
+      <Logo className="shrink-0 text-base" markClass="h-12 w-auto" />
       <span className="flex min-w-0 items-center gap-3">
         <span className="truncate text-sm text-ink-200">{user.displayName}</span>
         <ThemeToggle />
@@ -34,16 +36,17 @@ function AdminTopBar() {
   );
 }
 
-// Thanh chỉ số trên cùng: cấp độ, chuỗi ngày, xu, XP (Thống kê chỉ mở từ link "Xem thống kê" ở Trang chủ)
+// Thanh chỉ số trên cùng: cấp độ, chuỗi ngày, xu, XP (Thống kê mở từ biểu đồ ở Trang chủ)
 function TopBar() {
   const s = useStats();
   const { user, setUser } = useAuth();
   const [skipping, setSkipping] = useState(false);
-  // Tài khoản demo thời gian ảo: tua nhanh 1 ngày (cây khát/héo, thú cưng đói/buồn, chuỗi ngày) rồi tải lại trang
-  const skipDay = async () => {
+  // Tài khoản demo thời gian ảo: tua tới 1 ngày (cây khát/héo, thú cưng đói/buồn, chuỗi ngày) hoặc tua về 1 ngày
+  // (lấy lại trạng thái trước khi tua) rồi tải lại trang
+  const shiftDay = async (back) => {
     setSkipping(true);
     try {
-      setUser(await usersApi.demoSkipDay());
+      setUser(await (back ? usersApi.demoRewindDay() : usersApi.demoSkipDay()));
       window.location.reload();
     } finally {
       setSkipping(false);
@@ -68,15 +71,26 @@ function TopBar() {
         {s.xp}
       </span>
       {user?.timeScale > 1 && (
-        <button
-          type="button"
-          onClick={skipDay}
-          disabled={skipping}
-          title="Tài khoản demo: tua thời gian thêm 1 ngày"
-          className="rounded-full border-2 border-grape-500 bg-grape-500/20 px-3 py-1 text-xs font-extrabold text-grape-500 disabled:opacity-50"
-        >
-          ⏩ Tua 1 ngày
-        </button>
+        <span className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => shiftDay(true)}
+            disabled={skipping}
+            title="Tài khoản demo: tua thời gian về 1 ngày (không lùi quá hiện tại)"
+            className="rounded-full border-2 border-grape-500 bg-grape-500/20 px-3 py-1 text-xs font-extrabold text-grape-500 disabled:opacity-50"
+          >
+            ⏪ Tua về 1 ngày
+          </button>
+          <button
+            type="button"
+            onClick={() => shiftDay(false)}
+            disabled={skipping}
+            title="Tài khoản demo: tua thời gian thêm 1 ngày"
+            className="rounded-full border-2 border-grape-500 bg-grape-500/20 px-3 py-1 text-xs font-extrabold text-grape-500 disabled:opacity-50"
+          >
+            ⏩ Tua tới 1 ngày
+          </button>
+        </span>
       )}
       <ThemeToggle />
     </div>

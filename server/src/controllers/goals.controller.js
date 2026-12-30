@@ -7,7 +7,7 @@
 import pool, { withTransaction } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { parseId, validate } from '../utils/validate.js';
-import { taskEarnsReward } from '../utils/rules.js';
+import { dateString, taskEarnsReward } from '../utils/rules.js';
 import { completeGoal, emptyReward, mergeReward, rewardTaskDone } from '../services/gamification.service.js';
 
 // Dòng tasks -> object nhiệm vụ gửi client
@@ -41,6 +41,12 @@ const goalRules = {
   targetMinutes: { type: 'int', label: 'Số phút mục tiêu', min: 0, max: 100000 },
   deadline: { type: 'date', label: 'Hạn hoàn thành', nullable: true },
 };
+
+// Hạn hoàn thành không được nằm trong quá khứ (chỉ kiểm khi đặt hạn mới; mục tiêu cũ đã quá hạn vẫn sửa tên được)
+function checkDeadline(deadline, current = null) {
+  if (!deadline || deadline === current) return;
+  if (deadline < dateString()) throw new ApiError(400, 'Dữ liệu không hợp lệ', { deadline: 'Hạn hoàn thành không được là ngày đã qua' });
+}
 
 // Lấy mục tiêu theo id, chỉ khi thuộc người dùng; không có thì 404
 async function findGoal(conn, userId, id) {
@@ -89,6 +95,7 @@ export async function listGoals(req, res) {
 // POST /api/goals
 export async function createGoal(req, res) {
   const data = validate(req.body, { ...goalRules, title: { ...goalRules.title, required: true } });
+  checkDeadline(data.deadline);
   const [result] = await pool.query(
     'INSERT INTO goals (user_id, title, description, target_minutes, deadline) VALUES (?, ?, ?, ?, ?)',
     [req.user.id, data.title, data.description ?? null, data.targetMinutes ?? 0, data.deadline ?? null],
@@ -106,6 +113,7 @@ export async function updateGoal(req, res) {
 
   const result = await withTransaction(async (conn) => {
     const goal = await findGoal(conn, req.user.id, id);
+    checkDeadline(data.deadline, goal.deadline ? String(goal.deadline).slice(0, 10) : null); // dateStrings: cột DATE là chuỗi
     const reward = emptyReward();
 
     // Tự bấm xong mục tiêu: phải xong hết nhiệm vụ trước

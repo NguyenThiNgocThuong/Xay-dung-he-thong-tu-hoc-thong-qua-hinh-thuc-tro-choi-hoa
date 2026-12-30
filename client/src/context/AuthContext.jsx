@@ -79,7 +79,7 @@ export function AuthProvider({ children }) {
       settings,
       loading,
       login: async (email, password) => startSession(await authApi.login({ email, password })),
-      // Trả thêm emailSent, và verificationToken khi server chưa cấu hình gửi email
+      // Trả thêm emailSent, và verificationCode khi server chưa cấu hình gửi email
       register: async (data) => {
         const res = await authApi.register(data);
         await startSession(res);

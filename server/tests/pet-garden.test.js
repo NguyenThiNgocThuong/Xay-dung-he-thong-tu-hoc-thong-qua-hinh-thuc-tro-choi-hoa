@@ -60,7 +60,7 @@ test('plantStateNow: ẩm 24 giờ, khát sau 2 ngày, héo sau 3 ngày, thụt 
   const at = (lastWateredAt) => plantStateNow({ ...plant, lastWateredAt }, now);
 
   assert.deepEqual(at('2026-11-20 08:00:00'), {
-    stage: 'mature', watered: 7, moist: true, thirsty: false, withered: false, idleDays: 0, nextStage: 'bloom', toNext: 3,
+    stage: 'mature', watered: 7, moist: true, thirsty: false, withered: false, dead: false, daysToDeath: 12, idleDays: 0, nextStage: 'bloom', toNext: 3,
   });
   assert.equal(at('2026-11-19 08:00:00').moist, false); // quá 24 giờ: khô, tưới được
   assert.equal(at('2026-11-18 08:00:00').thirsty, true);
@@ -69,7 +69,7 @@ test('plantStateNow: ẩm 24 giờ, khát sau 2 ngày, héo sau 3 ngày, thụt 
   assert.equal(dry.thirsty, false);
   assert.equal(dry.stage, 'mature'); // mới héo, chưa thụt
   assert.deepEqual(at('2026-11-14 08:00:00'), {
-    stage: 'young', watered: 3, moist: false, thirsty: false, withered: true, idleDays: 6, nextStage: 'mature', toNext: 3,
+    stage: 'young', watered: 3, moist: false, thirsty: false, withered: true, dead: false, daysToDeath: 6, idleDays: 6, nextStage: 'mature', toNext: 3,
   });
   assert.equal(at('2026-10-01 08:00:00').stage, 'sprout'); // héo lâu cũng không thấp hơn Nảy mầm
   assert.equal(plantStateNow({ watered: 0, lastWateredAt: null, plantedAt: '2026-10-01 08:00:00' }, now).stage, 'seed');
@@ -77,11 +77,27 @@ test('plantStateNow: ẩm 24 giờ, khát sau 2 ngày, héo sau 3 ngày, thụt 
   assert.equal(plantStateNow({ watered: 12, lastWateredAt: '2026-11-20 08:00:00' }, now).toNext, null);
 });
 
-test('sessionWater: 1 giọt mỗi 10 phút, tối đa 6 giọt, cộng giọt thưởng', () => {
+test('plantStateNow: thụt hết giai đoạn mà vẫn không tưới thì cây chết', () => {
+  const now = new Date('2026-11-20T12:00:00');
+  const after = (watered, days) =>
+    plantStateNow({ watered, lastWateredAt: watered ? new Date(now - days * 86400000) : null, plantedAt: new Date(now - days * 86400000) }, now);
+  // ngày chết theo giai đoạn lúc bắt đầu bỏ bê: hạt/nảy mầm 6, cây non 9, trưởng thành 12, ra hoa 15
+  for (const [watered, day] of [[0, 6], [1, 6], [3, 9], [6, 12], [10, 15]]) {
+    const last = after(watered, day - 1);
+    assert.equal(last.dead, false);
+    assert.equal(last.daysToDeath, 1);
+    const gone = after(watered, day);
+    assert.equal(gone.dead, true);
+    assert.equal(gone.daysToDeath, 0);
+    assert.equal(gone.toNext, null);
+  }
+});
+
+test('sessionWater: 1 giọt mỗi 10 phút, phút lẻ của phiên trước trong chuỗi được dồn sang', () => {
   assert.equal(sessionWater(9), 0);
   assert.equal(sessionWater(25), 2);
-  assert.equal(sessionWater(120), 6);
-  assert.equal(sessionWater(25, 2), 4);
+  assert.equal(sessionWater(120), 12);
+  assert.equal(sessionWater(25, 25), 3);
 });
 
 test('harvestCoins: giá hạt x 1.5, tối thiểu 10 xu', () => {
@@ -102,4 +118,15 @@ test('checkSlot: chỉ trồng trong vùng đã mở theo cấp', () => {
   assert.equal(checkSlot(10, 'lake', 4, 6), null);
   assert.match(checkSlot(10, 'lake', 5, 0), /không nằm/);
   assert.match(checkSlot(30, 'moon', 0, 0), /không tồn tại/);
+});
+
+test('thưởng phiên giảm khi bé mang theo đói (pet.hungerPenalty)', async () => {
+  const { hungerRate } = await import('../src/utils/rules.js');
+  assert.equal(hungerRate(null).rate, 1); // không có bé
+  assert.equal(hungerRate(100).rate, 1);
+  assert.equal(hungerRate(50).rate, 1); // đúng mức trung bình thì đủ thưởng
+  assert.equal(hungerRate(49).rate, 0.75);
+  assert.equal(hungerRate(30).rate, 0.75);
+  assert.equal(hungerRate(29).rate, 0.5);
+  assert.equal(hungerRate(0).rate, 0.5);
 });

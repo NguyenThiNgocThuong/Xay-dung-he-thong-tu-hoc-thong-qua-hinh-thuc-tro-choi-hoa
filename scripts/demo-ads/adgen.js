@@ -46,7 +46,7 @@ async function makeAd(kind) {
       g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, H - 8, W, 8);
       g.fillStyle = A.accent; g.fillRect(0, H - 8, (W * Math.min(t, SECS)) / SECS, 8);
       g.font = 'bold 18px "Segoe UI", sans-serif'; g.fillStyle = 'rgba(0,0,0,0.55)'; g.textAlign = 'left';
-      g.fillText('Quảng cáo minh họa (đối tác hư cấu) · Study Garden', 24, H - 34);
+      g.fillText(`Quảng cáo minh họa (đối tác hư cấu) · ${APP_NAME}`, 24, H - 34);
       g.textAlign = 'center';
       if (t < SECS) requestAnimationFrame(frame); else resolve();
     }

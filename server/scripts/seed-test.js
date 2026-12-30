@@ -9,6 +9,7 @@
 //       x0 hạt vừa gieo · x1 nảy mầm (vừa tưới, đất ẩm) · x2 cây non · x3 trưởng thành · x4 ra hoa (đất ẩm, thu hoạch được)
 //       x5 ra hoa đã thu hoạch 2 lần · x6 khát nước (2 ngày chưa tưới) · x7 héo (4 ngày) · x8 héo lâu bị thụt giai đoạn (7 ngày)
 //     cột x9..x14 để trống để thử gieo/kéo thả; mỗi khu mở rộng có vài cây ra hoa.
+//   - Lịch sử học 70 ngày (phiên + thưởng phiên) làm mẫu cho trang Thống kê; tâm trạng normal không có lịch sử.
 //   - Kho đồ: mọi thức ăn, hạt giống, phụ kiện (kể cả quà mốc nơ hồng, vương miện); mục tiêu/nhiệm vụ ở nhiều trạng thái.
 import bcrypt from 'bcryptjs';
 import pool, { withTransaction } from '../src/config/db.js';
@@ -74,6 +75,62 @@ const ZONE_PLANTS = [
   ['mountain', 2, 2, 'seed_cactus'],
   ['mountain', 6, 2, 'seed_sunflower'],
 ];
+
+// Mục tiêu đang làm thêm: [tên, hạn sau N ngày (âm = quá hạn, null = chưa đặt), tạo cách đây N ngày, nhiệm vụ [tên, dự kiến, đã học, trạng thái]]
+const MORE_ACTIVE_GOALS = [
+  ['Ôn thi cuối kỳ Mạng máy tính', -2, 20, [['Mô hình OSI và TCP/IP', 2, 2, 'done'], ['Định tuyến tĩnh/động', 3, 1, 'todo'], ['Giải đề năm trước', 3, 0, 'todo']]],
+  ['Làm báo cáo đồ án PomoGrow', 1, 15, [['Chương 1: Tổng quan', 2, 2, 'done'], ['Chương 2: Cơ sở lý thuyết', 3, 3, 'done'], ['Chương 3: Thiết kế CSDL', 3, 1, 'todo'], ['Chương 4: Kết quả', 2, 0, 'todo']]],
+  ['Luyện thi IELTS Reading', 3, 12, [['Skimming & scanning', 2, 1, 'todo'], ['Dạng True/False/Not Given', 3, 0, 'todo']]],
+  ['Học React nâng cao', 5, 9, [['Hooks tùy chỉnh', 2, 2, 'done'], ['Context và useReducer', 2, 0, 'todo']]],
+  ['Ôn Xác suất thống kê', 10, 6, [['Biến ngẫu nhiên', 2, 0, 'todo'], ['Phân phối chuẩn', 2, 0, 'todo'], ['Kiểm định giả thuyết', 3, 0, 'todo']]],
+  ['Viết blog học tập mỗi tuần', 14, 4, [['Bài 1: Pomodoro hiệu quả', 1, 1, 'done']]],
+  ['Học Docker cơ bản', 30, 2, [['Image và container', 2, 0, 'todo'], ['Docker Compose', 2, 0, 'todo']]],
+  ['Tập vẽ phác thảo', null, 1, [['Vẽ khối cơ bản', 2, 1, 'todo']]],
+];
+
+const HISTORY_DAYS = 70;
+const STREAK_DAYS = 6; // khớp current_streak của tài khoản ở trên
+
+// Số ngẫu nhiên có hạt giống để chạy lại seed vẫn ra cùng một lịch sử
+function seededRandom(seed) {
+  let x = seed;
+  return () => {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    return x / 2147483648;
+  };
+}
+
+async function seedHistory(conn, userId, studyTasks, lastStudy) {
+  const rand = seededRandom(20261226);
+  const { perMinute, dailyCapFromSessions } = config.xp;
+  for (let d = 0; d < HISTORY_DAYS; d++) {
+    const day = new Date(lastStudy.getTime() - d * 24 * HOUR);
+    const weekend = [0, 6].includes(day.getDay());
+    // Trong chuỗi gần nhất thì ngày nào cũng học; ngay trước chuỗi là một ngày nghỉ để chuỗi không dài hơn current_streak
+    if (d === STREAK_DAYS) continue;
+    if (d > STREAK_DAYS && rand() < (weekend ? 0.35 : 0.15)) continue;
+    const count = 1 + Math.floor(rand() * (weekend ? 2 : 4));
+    // Mục tiêu đã hoàn thành cách đây N ngày thì chỉ được học trước ngày đó; mục đang làm học được mọi ngày
+    const open = studyTasks.filter((t) => t.doneDaysAgo < 0 || d >= t.doneDaysAgo);
+    let xpToday = 0;
+    for (let k = 0; k < count; k++) {
+      const minutes = rand() < 0.3 ? 50 : 25;
+      // Phiên k kết thúc lùi dần về trước trong ngày (cách nhau 3 giờ) tính từ giờ học gần nhất
+      const end = new Date(day.getTime() - (k * 3 + (d === 0 ? 1 : 2)) * HOUR);
+      const start = new Date(end.getTime() - minutes * 60 * 1000);
+      const task = open.length && rand() < 0.8 ? open[Math.floor(rand() * open.length)].id : null;
+      const [s] = await conn.query(
+        "INSERT INTO study_sessions (user_id, task_id, planned_minutes, actual_minutes, started_at, last_active_at, ended_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'completed')",
+        [userId, task, minutes, minutes, start, end, end],
+      );
+      const xp = Math.max(0, Math.min(minutes * perMinute, dailyCapFromSessions - xpToday));
+      xpToday += xp;
+      await conn.query("INSERT INTO rewards (user_id, source_type, source_id, xp, coins, content, created_at) VALUES (?, 'session', ?, ?, ?, ?, ?)", [
+        userId, s.insertId, xp, Math.floor(minutes / config.coins.minutesPerCoin), `Hoàn thành phiên học ${minutes} phút`, end,
+      ]);
+    }
+  }
+}
 
 async function seed() {
   const passwordHash = await bcrypt.hash(PASSWORD, 10);
@@ -144,6 +201,7 @@ async function seed() {
       for (const [x, watered, hoursAgo, harvests] of COLUMNS) await plant(config.plant.mainZone, x, y, kind, watered, hoursAgo, harvests);
     }
     for (const [zone, x, y, kind] of ZONE_PLANTS) await plant(zone, x, y, kind, W.bloom, 5, 0);
+    await plant(config.plant.mainZone, 10, 4, 'seed_rose', W.sprout, 24 * 7, 0); // cây chết
 
     // Công trình vườn đặt sẵn ở cột trống x9..x14 (vẫn chừa chỗ thử gieo/đặt); chiếm ô theo gardenDecor.footprint
     for (const [key, x, y] of [['garden_cottage', 9, 0], ['garden_windmill', 12, 0], ['garden_mushroom_house', 9, 7], ['garden_lamp', 11, 3], ['garden_bench', 13, 4], ['garden_scarecrow', 14, 8]]) {
@@ -153,16 +211,20 @@ async function seed() {
 
     // Mục tiêu: một mục đang làm (nhiệm vụ đã xong có học, đang học dở, chưa học), một mục đã hoàn thành, một mục chưa có nhiệm vụ
     // doneDaysAgo: mục đã hoàn thành cách đây bao nhiêu ngày (để thử Kho lưu trữ: chỉ 2 mục xong gần nhất còn ngoài danh sách)
-    const goal = async (title, status, tasks, doneDaysAgo = 0) => {
+    // dueInDays: hạn của mục đang làm tính từ hôm nay (âm = quá hạn, null = chưa đặt hạn); createdDaysAgo: ngày tạo
+    const studyTasks = [];
+    const goal = async (title, status, tasks, doneDaysAgo = 0, dueInDays = 7, createdDaysAgo = 0) => {
       const doneAt = status === 'completed' ? ago(doneDaysAgo * 24) : null;
-      const deadline = new Date(Date.now() + (status === 'completed' ? -doneDaysAgo + 3 : 7) * 24 * HOUR);
+      const deadline = status === 'completed' ? new Date(Date.now() + (-doneDaysAgo + 3) * 24 * HOUR) : dueInDays == null ? null : new Date(Date.now() + dueInDays * 24 * HOUR);
       const [g] = await conn.query('INSERT INTO goals (user_id, title, status, deadline, completed_at, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
-        userId, title, status, dateOnly(deadline), doneAt, doneAt ? ago(doneDaysAgo * 24 + 24 * 10) : new Date(),
+        userId, title, status, deadline && dateOnly(deadline), doneAt, doneAt ? ago(doneDaysAgo * 24 + 24 * 10) : ago(createdDaysAgo * 24),
       ]);
       for (const [t, est, done, st] of tasks) {
-        await conn.query('INSERT INTO tasks (goal_id, title, estimated_pomodoros, done_pomodoros, status, completed_at) VALUES (?, ?, ?, ?, ?, ?)', [
+        const [r] = await conn.query('INSERT INTO tasks (goal_id, title, estimated_pomodoros, done_pomodoros, status, completed_at) VALUES (?, ?, ?, ?, ?, ?)', [
           g.insertId, t, est, done, st, st === 'done' ? (doneAt ?? new Date()) : null,
         ]);
+        // Nhiệm vụ đã học (có phiên) dùng làm nhiệm vụ gắn cho lịch sử phiên học ở dưới; mục xong từ lâu thì học trước hạn xong
+        if (done > 0) studyTasks.push({ id: r.insertId, doneDaysAgo: status === 'completed' ? doneDaysAgo : -1 });
       }
     };
     // Mục tiêu mẫu đã hoàn thành từ lâu, thêm trước để có id nhỏ hơn (cũ hơn)
@@ -188,16 +250,14 @@ async function seed() {
       ['Cây nhị phân', 2, 3, 'done'],
     ], 1);
     await goal('Đọc sách kỹ năng mềm', 'active', []);
+    // Thêm nhiều mục đang làm (hạn, tiến độ, ngày tạo khác nhau) để thử phân trang và các kiểu sắp xếp ở trang Mục tiêu
+    for (const [title, due, created, tasks] of MORE_ACTIVE_GOALS) await goal(title, 'active', tasks, 0, due, created);
 
-    // Lịch sử vài phiên học đã xong (cho thống kê) nếu tài khoản có học
-    if (MOOD_SETUP.lastStudy) {
-      for (const [h, min] of [[2, 25], [26, 50], [50, 95]]) {
-        await conn.query(
-          "INSERT INTO study_sessions (user_id, planned_minutes, actual_minutes, started_at, last_active_at, ended_at, status) VALUES (?, ?, ?, ?, ?, ?, 'completed')",
-          [userId, min > 25 ? config.session.maxMinutes : 25, min, ago(h + min / 60), ago(h + min / 60), ago(h)],
-        );
-      }
-    }
+    // Lịch sử học HISTORY_DAYS ngày làm mẫu cho trang Thống kê, lịch tháng và bảng xếp hạng:
+    // mỗi ngày 0–4 phiên 25/50 phút (ngày thường học nhiều hơn cuối tuần, thỉnh thoảng nghỉ trọn ngày; chuỗi ngày gần nhất
+    // liền mạch để khớp current_streak), phiên gắn nhiệm vụ của mục tiêu đang học lúc đó hoặc học tự do,
+    // kèm phần thưởng phiên trong rewards (XP theo phút, có trần ngày; xu theo phút) để biểu đồ XP/xu có số.
+    if (MOOD_SETUP.lastStudy) await seedHistory(conn, userId, studyTasks, MOOD_SETUP.lastStudy);
   });
 
   console.log(`Đã tạo tài khoản ${ACCOUNTS.map(([e]) => e).join(', ')} / ${PASSWORD} (tâm trạng thú cưng: ${mood})`);

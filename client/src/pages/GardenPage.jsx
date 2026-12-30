@@ -7,7 +7,7 @@ import { getZoneSlots } from '../three/Zones.jsx';
 import { useAuth, useStats } from '../context/AuthContext.jsx';
 import * as gardenApi from '../api/garden.api.js';
 import { errorMessage } from '../api/http.js';
-import { PLANT_STAGE_LABELS, iconImage } from '../data/itemIcons.js';
+import { PLANT_STAGE_LABELS, themeBanner } from '../data/itemIcons.js';
 import { buyItem } from '../api/shop.api.js';
 import ItemIcon from '../components/ItemIcon.jsx';
 import { WATER, harvestCoins, hoursUntilDry } from '../data/gardenRules.js';
@@ -15,6 +15,8 @@ import RulesButton from '../components/RulesButton.jsx';
 import { GARDEN_RULES } from '../data/gameRules.js';
 import LevelPopover from '../components/LevelPopover.jsx';
 import { decorCells, footprintOf } from '../data/gardenDecor.js';
+import MarketTray from '../components/MarketTray.jsx';
+import * as marketApi from '../api/market.api.js';
 
 // Lớp giao diện phủ trên canvas không dùng backdrop-blur: làm mờ nền phải tính lại mỗi khung hình vì canvas vẽ liên tục,
 // rất nặng với card đồ họa tích hợp. Dùng nền đen bán trong suốt đậm hơn thay thế.
@@ -89,7 +91,7 @@ function SeedBag({ seeds, total, onBrush, onClose }) {
               >
                 <ItemIcon modelKey={sd.modelKey} category="seed" className="h-12 w-12" emojiClass="text-3xl" />
                 <span className="line-clamp-2 text-[10px] font-extrabold leading-tight">{sd.name.replace(/^Hạt\s+/i, '')}</span>
-                <span className="text-[9px] font-bold text-gold-500">Thu +{harvestCoins(sd.price ?? 0)}🪙</span>
+                <span className="text-[9px] font-bold text-gold-500" title="Giá bán lẻ nông sản ở Chợ">Bán {harvestCoins(sd.price ?? 0)}🪙</span>
                 <span className="absolute right-1 top-1 rounded-full bg-gold-500 px-1.5 text-[10px] font-black text-ink-900">×{sd.quantity}</span>
                 {sd.isActive === false && <span className="absolute left-1 top-1 text-[11px]" title="Hạt độc quyền từ quà thú cưng">🎁</span>}
               </div>
@@ -164,9 +166,9 @@ function DecorTray({ themes, theme, previewTheme, items, shop, placed, coins, bu
                     title={t.owned ? `Dùng phong cảnh ${look?.label}` : `Xem thử phong cảnh ${look?.label}`}
                     className="block w-full text-left"
                   >
-                    <div className="relative h-14" style={{ background: look?.sky }}>
-                      {iconImage(`theme_${t.key}`) ? (
-                        <img src={iconImage(`theme_${t.key}`)} alt="" className="absolute inset-x-0 bottom-0 mx-auto h-14 w-14 object-contain" />
+                    <div className="relative h-20" style={{ background: look?.sky }}>
+                      {themeBanner(t.key) ? (
+                        <img src={themeBanner(t.key)} alt="" draggable={false} className="h-full w-full object-cover" />
                       ) : (
                         <div className="absolute inset-x-0 bottom-0 mx-auto h-4 w-4/5 rounded-t-full" style={{ background: look?.top }} />
                       )}
@@ -297,9 +299,10 @@ function SideButton({ to, icon, label }) {
 const sameSlot = (a, b) => a.zone === b.zone && a.x === b.x && a.y === b.y;
 const slotKey = (zone, x, y) => `${zone}:${x}-${y}`;
 
-// Tình trạng cây theo độ ẩm: héo > khát > còn ẩm > khỏe
+// Tình trạng cây theo độ ẩm: chết > héo > khát > còn ẩm > khỏe
 function plantStatus(plant) {
-  if (plant.withered) return { emoji: '🥀', cls: 'text-berry-500', text: `🥀 Đang héo · ${plant.idleDays} ngày chưa tưới, ngừng lớn` };
+  if (plant.dead) return { emoji: '🪦', cls: 'text-white/70', text: `🪦 Đã chết · ${plant.idleDays} ngày không được tưới, không cứu được nữa` };
+  if (plant.withered) return { emoji: '🥀', cls: 'text-berry-500', text: `🥀 Đang héo · ${plant.idleDays} ngày chưa tưới, ${plant.daysToDeath} ngày nữa sẽ chết nếu không tưới` };
   if (plant.thirsty) return { emoji: '🥵', cls: 'text-flame-500', text: `🥵 Khát nước · ${plant.idleDays} ngày chưa tưới` };
   if (plant.moist) return { emoji: '💦', cls: 'text-sky-500', text: '💦 Đất còn ẩm, mai tưới tiếp' };
   return { emoji: '🌿', cls: 'text-grass-500', text: '🌿 Khỏe mạnh, tưới được rồi' };
@@ -327,14 +330,14 @@ function PlantCard({ plant, water, busy, onWater, onHarvest, onRemove, onMove, o
   const noWater = water < WATER.perPlant;
   const dryIn = plant.moist ? Math.max(1, hoursUntilDry(plant.lastWateredAt)) : 0; // giờ còn lại tới khi tưới được
   const goal = plant.nextStage ? plant.watered + plant.toNext : plant.watered;
-  const percent = plant.nextStage ? (plant.watered / goal) * 100 : 100;
+  const percent = plant.dead ? 0 : plant.nextStage ? (plant.watered / goal) * 100 : 100;
   return (
     <div className="pointer-events-auto mx-auto mb-2 flex max-w-md items-center gap-3 rounded-2xl border-2 border-white/25 bg-black/70 p-3">
       <ItemIcon modelKey={plant.kind} category="seed" className="h-11 w-11" emojiClass="text-3xl" />
       <div className="min-w-0 flex-1 text-xs font-bold">
         <div className="flex items-center gap-1.5">
           <p className="min-w-0 truncate text-sm font-extrabold">{plant.name.replace(/^Hạt\s+/i, 'Cây ')}</p>
-          <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] uppercase">{PLANT_STAGE_LABELS[plant.stage]}</span>
+          <span className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] uppercase">{plant.dead ? 'Đã chết' : PLANT_STAGE_LABELS[plant.stage]}</span>
           <span className="shrink-0 text-sm leading-none" title={status.text}>
             {status.emoji}
           </span>
@@ -359,7 +362,9 @@ function PlantCard({ plant, water, busy, onWater, onHarvest, onRemove, onMove, o
         {info && (
           <ul className="mt-1.5 space-y-1 rounded-xl bg-white/10 p-2 text-[11px] font-bold">
             <InfoRow icon="🌱" label="Tiến độ">
-              {plant.nextStage
+              {plant.dead
+                ? 'Không còn lớn được, hãy dọn đi để trồng cây mới'
+                : plant.nextStage
                 ? `Tưới thêm ${plant.toNext} lần → ${PLANT_STAGE_LABELS[plant.nextStage]}`
                 : `Đã ra hoa${plant.harvests ? ` · đã thu hoạch ${plant.harvests} lần` : ', thu hoạch được rồi'}`}
             </InfoRow>
@@ -373,10 +378,10 @@ function PlantCard({ plant, water, busy, onWater, onHarvest, onRemove, onMove, o
       <div className="flex flex-col gap-1.5">
         {canHarvest && (
           <button type="button" disabled={busy} onClick={() => onHarvest(plant)} className="rounded-lg bg-gold-500 px-2 py-1 text-[11px] font-extrabold text-ink-900">
-            Thu hoạch +{harvestCoins(plant.seedPrice ?? 0)}🪙
+            Thu hoạch 🧺
           </button>
         )}
-        <button
+        {!plant.dead && <button
           type="button"
           disabled={busy || plant.moist || noWater}
           title={
@@ -390,17 +395,17 @@ function PlantCard({ plant, water, busy, onWater, onHarvest, onRemove, onMove, o
           className={`rounded-lg px-2 py-1 text-[11px] font-extrabold ${plant.moist ? 'cursor-not-allowed bg-sky-500/25 text-sky-200' : 'bg-sky-500 disabled:opacity-40'}`}
         >
           {plant.moist ? `💦 Còn ẩm · ${dryIn}g` : noWater ? 'Hết nước 💧' : `Tưới −${WATER.perPlant}💧`}
-        </button>
-        <button type="button" disabled={busy} onClick={() => onMove(plant)} title="Dời cây sang luống trống khác" className="rounded-lg bg-grape-500 px-2 py-1 text-[11px] font-extrabold">
+        </button>}
+        {!plant.dead && <button type="button" disabled={busy} onClick={() => onMove(plant)} title="Dời cây sang luống trống khác" className="rounded-lg bg-grape-500 px-2 py-1 text-[11px] font-extrabold">
           Di chuyển
-        </button>
+        </button>}
         <button
           type="button"
           disabled={busy}
-          onClick={() => window.confirm('Nhổ cây này? Hạt giống không được hoàn lại.') && onRemove(plant)}
+          onClick={() => (plant.dead || window.confirm('Nhổ cây này? Hạt giống không được hoàn lại.')) && onRemove(plant)}
           className="rounded-lg bg-berry-500 px-2 py-1 text-[11px] font-extrabold"
         >
-          Nhổ cây
+          {plant.dead ? 'Dọn cây chết' : 'Nhổ cây'}
         </button>
         <button type="button" onClick={onClose} className="rounded-lg bg-white/20 px-2 py-1 text-[11px] font-extrabold">
           Đóng
@@ -431,6 +436,8 @@ export default function GardenPage() {
   const [stroke, setStroke] = useState([]); // các ô đã kéo qua trong lần gieo hàng loạt
   const [movingId, setMovingId] = useState(null); // id cây đang dời chỗ
   const [decorOpen, setDecorOpen] = useState(false); // khay Trang trí
+  const [marketOpen, setMarketOpen] = useState(false); // khay Chợ nông sản
+  const [market, setMarket] = useState(null); // nông sản trong kho kèm giá bán (nạp khi mở chợ)
   const [placing, setPlacing] = useState(null); // công trình đang chọn chỗ: { itemId, modelKey, name, moveId? } (moveId: đang dời công trình đã đặt)
   const [inspectDecorId, setInspectDecorId] = useState(null); // công trình đang xem thẻ
   const painting = useRef(false);
@@ -747,7 +754,7 @@ export default function GardenPage() {
     try {
       setGarden(await gardenApi.removePlant(plant.id));
       setInspectId(null);
-      setNotice('Đã nhổ cây, luống đất trở lại thành ô cỏ');
+      setNotice('Đã dọn cây, luống đất trở lại thành ô cỏ');
     } catch (err) {
       setNotice(errorMessage(err));
     } finally {
@@ -780,9 +787,10 @@ export default function GardenPage() {
       const res = await gardenApi.harvestPlant(plant.id);
       setGarden(res.garden);
       await refreshUser();
-      const ups = res.reward.levelUps?.length ? ` · lên ${res.reward.levelUps.at(-1).name}!` : '';
-      const pot = res.decor ? ` · +1 ${res.decor.name} 🪴 (trang trí sân thú cưng)` : '';
-      setNotice(`🌸 Thu hoạch được +${res.reward.coins}🪙${pot}${ups}. Cây quay lại chăm để ra hoa lần nữa`);
+      const crop = res.crop ? `+${res.crop.quantity} ${res.crop.name}` : 'Đã thu hoạch';
+      const pot = res.decor ? ` · +1 ${res.decor.name} 🪴` : '';
+      setNotice(`🌸 ${crop}${pot}. Mang ra Chợ để bán nhé!`);
+      if (marketOpen) reloadMarket();
     } catch (err) {
       setNotice(errorMessage(err));
     } finally {
@@ -796,14 +804,47 @@ export default function GardenPage() {
       setGarden(res.garden);
       setInspectId(null);
       await refreshUser();
-      const ups = res.reward.levelUps?.length ? ` · lên ${res.reward.levelUps.at(-1).name}!` : '';
-      const pots = res.decors ? ` · +${res.decors} chậu hoa 🪴 cho sân thú cưng` : '';
-      setNotice(`🧺 Thu hoạch ${res.count} cây, +${res.coins}🪙${pots}${ups}. Các cây quay lại chăm để ra hoa lần nữa`);
+      const crops = (res.crops ?? []).map((c) => `${c.quantity} ${c.name.toLowerCase()}`).join(', ');
+      const pots = res.decors ? ` · +${res.decors} chậu hoa 🪴` : '';
+      setNotice(`🧺 Thu hoạch ${res.count} cây: ${crops || 'xong'}${pots}. Mở Chợ để bán nhé!`);
+      if (marketOpen) reloadMarket();
     } catch (err) {
       setNotice(errorMessage(err));
     } finally {
       setBusy(false);
     }
+  };
+  // Chợ nông sản: nạp khi mở và sau mỗi lần thu hoạch lúc chợ đang mở (kho nông sản đổi), bán xong cập nhật xu ngay
+  const reloadMarket = () => marketApi.getMarket().then(setMarket).catch((err) => setNotice(errorMessage(err)));
+  const openMarket = () => {
+    setMarketOpen((o) => !o);
+    setBagOpen(false);
+    setDecorOpen(false);
+    setPreviewTheme(null);
+    setSelected(null);
+    setInspectId(null);
+    setInspectDecorId(null);
+    setPlacing(null);
+    reloadMarket();
+  };
+  const marketAction = async (action) => {
+    setBusy(true);
+    try {
+      const res = await action();
+      if (res.market) setMarket(res.market);
+      if (res.user) setUser(res.user);
+      return res;
+    } catch (err) {
+      setNotice(errorMessage(err));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sellProduce = async (item, quantity) => {
+    const res = await marketAction(() => marketApi.sellProduce(item.id, quantity));
+    if (!res) return;
+    setNotice(`🏷️ Đã bán ${quantity} ${item.name.toLowerCase()}, +${res.coins}🪙`);
   };
   const inspect = plants.find((p) => p.id === inspectId) ?? null;
   const inspectDecor = decors.find((d) => d.id === inspectDecorId) ?? null;
@@ -828,7 +869,7 @@ export default function GardenPage() {
   }, [selected, highlight, brush, movingId, placing, plants, usable, decorByCell]);
   const waterAmount = garden?.water?.amount ?? 0;
   const waterCap = garden?.water?.capacity ?? 30;
-  const needWater = plants.filter((p) => !p.moist).length;
+  const needWater = plants.filter((p) => !p.moist && !p.dead).length;
   const thirsty = plants.filter((p) => p.thirsty).length;
   const ready = plants.filter((p) => p.stage === 'bloom' && !p.withered).length;
   const levelPercent = ((s.xp - s.levelStartXp) / (s.nextLevelXp - s.levelStartXp)) * 100;
@@ -844,7 +885,8 @@ export default function GardenPage() {
   ];
   const total = usable.size;
   const planted = plants.filter((p) => usable.has(slotKey(p.zone, p.x, p.y))).length;
-  const withered = plants.filter((p) => p.withered).length;
+  const withered = plants.filter((p) => p.withered && !p.dead).length;
+  const dead = plants.filter((p) => p.dead).length;
   const seedCount = seeds.reduce((sum, sd) => sum + sd.quantity, 0);
 
   if (error) return <p className="card mt-6 p-4 font-bold text-berry-500">{error}</p>;
@@ -909,9 +951,17 @@ export default function GardenPage() {
                 🥵 {garden ? thirsty : '...'}
               </span>
               <span className="text-white/30">·</span>
-              <span title="Cây đang héo, tưới để hồi lại" className="text-berry-500">
+              <span title="Cây đang héo, tưới để hồi lại kẻo cây chết" className="text-berry-500">
                 🥀 {garden ? withered : '...'}
               </span>
+              {dead > 0 && (
+                <>
+                  <span className="text-white/30">·</span>
+                  <span title="Cây đã chết, bấm vào cây để dọn đi" className="text-white/70">
+                    🪦 {dead}
+                  </span>
+                </>
+              )}
               {ready > 0 && (
                 <>
                   <span className="text-white/30">·</span>
@@ -980,6 +1030,12 @@ export default function GardenPage() {
             </div>
           )}
 
+          {marketOpen && (
+            <div className="absolute inset-x-3 bottom-24 top-[30%] z-[2] sm:inset-x-auto sm:right-3 sm:top-28 sm:w-80">
+              <MarketTray market={market} busy={busy} onSell={sellProduce} onClose={() => setMarketOpen(false)} />
+            </div>
+          )}
+
           {bagOpen && (
             <div className="absolute inset-x-3 bottom-24 top-[35%] z-[2] sm:inset-x-auto sm:right-3 sm:top-28 sm:w-80">
               <SeedBag
@@ -998,7 +1054,7 @@ export default function GardenPage() {
           )}
 
           {/* Điều khiển góc nhìn: xoay, nghiêng, zoom, tự quay, chế độ kéo (không có nút góc nhìn đặt sẵn) */}
-          <div className={`pointer-events-auto absolute right-3 top-28 flex w-[8.5rem] flex-col gap-2 rounded-2xl border-2 border-white/25 bg-black/60 p-2 ${bagOpen || decorOpen ? 'hidden' : ''}`}>
+          <div className={`pointer-events-auto absolute right-3 top-28 flex w-[8.5rem] flex-col gap-2 rounded-2xl border-2 border-white/25 bg-black/60 p-2 ${bagOpen || decorOpen || marketOpen ? 'hidden' : ''}`}>
             <p className="px-1 text-[10px] font-extrabold uppercase text-white/70">Góc nhìn</p>
             <div className="grid grid-cols-3 gap-1.5">
               <button type="button" aria-label="Xoay trái" title="Xoay trái" onClick={() => send({ type: 'rotate', delta: Math.PI / 4 })} className={VIEW_ICON}>
@@ -1226,6 +1282,7 @@ export default function GardenPage() {
                 onClick={() => {
                   setBagOpen((o) => !o);
                   setDecorOpen(false);
+                  setMarketOpen(false);
                   setPreviewTheme(null);
                   setSelected(null);
                   setInspectId(null);
@@ -1243,6 +1300,7 @@ export default function GardenPage() {
                 onClick={() => {
                   setDecorOpen((o) => !o);
                   setBagOpen(false);
+                  setMarketOpen(false);
                   setPreviewTheme(null);
                   setSelected(null);
                   setInspectId(null);
@@ -1262,6 +1320,16 @@ export default function GardenPage() {
               >
                 Thu hoạch
                 {ready > 0 && <span className="absolute -right-1.5 -top-1.5 rounded-full bg-gold-500 px-1.5 text-[10px] text-ink-900">{ready}</span>}
+              </button>
+              {/* Chợ nông sản: bán nông sản thu hoạch lấy xu */}
+              <button
+                type="button"
+                aria-pressed={marketOpen}
+                title="Bán nông sản thu hoạch lấy xu"
+                onClick={openMarket}
+                className={`${TOOL_BTN} ${marketOpen ? 'border-sky-500 bg-sky-500/30' : 'border-white/25 bg-black/65'}`}
+              >
+                Chợ
               </button>
               {/* Tưới tất cả cây đang cần nước (tốn 1 giọt mỗi cây); bình cạn thì dẫn sang trang Mục tiêu để học lấy nước */}
               {waterAmount < WATER.perPlant && needWater > 0 ? (

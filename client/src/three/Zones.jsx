@@ -191,7 +191,7 @@ function Zone({ zone, level, mainW, mainD, rimColor, rockColor, soilColor, lipCo
               })}
             />
             {zonePlants.map((p) => (
-              <Plant key={p.id} kind={p.kind} stage={p.stage} withered={p.withered} position={zoneSlotToPosition(zone, p.x, p.y)} />
+              <Plant key={p.id} kind={p.kind} stage={p.stage} withered={p.withered} dead={p.dead} position={zoneSlotToPosition(zone, p.x, p.y)} />
             ))}
           </>
         )}

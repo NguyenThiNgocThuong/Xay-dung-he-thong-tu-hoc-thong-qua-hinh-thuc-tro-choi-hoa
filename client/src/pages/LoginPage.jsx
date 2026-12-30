@@ -140,6 +140,9 @@ export default function LoginPage() {
           <Link to="/register" className="text-sky-500">
             Đăng ký
           </Link>
+          <Link to="/advertise" className="mt-2 block text-sky-500">
+            Liên hệ hợp tác
+          </Link>
         </>
       }
     >

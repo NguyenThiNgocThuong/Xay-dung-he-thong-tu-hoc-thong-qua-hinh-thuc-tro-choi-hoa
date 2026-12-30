@@ -8,7 +8,7 @@ import { Pumpkin, LeafPile, Snowman, SnowMound } from '../three/yardExtras.jsx';
 import { YARD_THEMES, Kennel, Well, Fountain } from '../three/PetScene.jsx';
 import { THEMES } from '../three/GardenScene.jsx';
 import { Flora } from '../three/sceneKit.jsx';
-import { createTree, createShrubs, createLavender } from '../three/flora.js';
+import { createTree, createShrubs, createLavender, createTulipClump } from '../three/flora.js';
 
 /*
  * Xưởng Icon cảnh (icon-scenes.html): icon cho vật phẩm vốn là component R3F, chụp bằng cùng ánh sáng và góc chụp của
@@ -16,6 +16,7 @@ import { createTree, createShrubs, createLavender } from '../three/flora.js';
  * - Công trình sân (lm_*): chụp đúng mô hình đặt trên sân thú cưng.
  * - Phong cảnh sân (yard_*): bãi cỏ tròn nhỏ có cây và chi tiết đặc trưng của phong cảnh.
  * - Phong cảnh vườn (theme_*): khối đảo nổi vuông (giống khu vườn) có cây, bụi và chi tiết theo mùa.
+ * - Tranh ngang phong cảnh vườn (banner_*): phủ kín thẻ chọn phong cảnh trong khay Trang trí, vẽ cả bầu trời, tỉ lệ 2:1.
  * Xuất: python scripts/export-icons.py (script đọc cả trang này), nhớ thêm khóa vào ICON_IMAGES của data/itemIcons.js.
  */
 
@@ -213,6 +214,202 @@ const SCENES = {
   ),
 };
 
+// Nền đồi của tranh ngang: gò đất rộng tràn khỏi hai mép khung, thêm hai đồi xa nhạt màu tạo chiều sâu
+function Hills({ ground, far }) {
+  return (
+    <group>
+      <mesh position={[0, -3, 0.6]} scale={[7, 3, 4.2]} receiveShadow>
+        <sphereGeometry args={[1, 64, 40]} />
+        <meshStandardMaterial color={ground} roughness={1} />
+      </mesh>
+      {[
+        [-3.4, -1.5, -4.5, 4],
+        [3.2, -1.7, -5, 4.6],
+      ].map(([x, y, z, w]) => (
+        <mesh key={x} position={[x, y, z]} scale={[w, 2.5, 1.6]}>
+          <sphereGeometry args={[1, 48, 32]} />
+          <meshStandardMaterial color={far} roughness={1} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Hàng rào gỗ thấp phía sau: dấu hiệu chung của khu vườn ở cả bốn mùa
+function Fence({ color, snow }) {
+  const posts = [-2.4, -1.8, -1.2, -0.6, 0, 0.6, 1.2, 1.8, 2.4];
+  return (
+    <group position={[0, -0.12, -0.75]}>
+      {posts.map((x) => (
+        <group key={x} position={[x, -x * x * 0.035, 0]}>
+          <mesh position={[0, 0.28, 0]} castShadow>
+            <boxGeometry args={[0.13, 0.62, 0.08]} />
+            <meshStandardMaterial color={color} roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 0.6, 0]} scale={[1, 0.6, 0.8]} castShadow>
+            <sphereGeometry args={[0.09, 16, 12]} />
+            <meshStandardMaterial color={snow ? '#ffffff' : color} roughness={0.8} />
+          </mesh>
+        </group>
+      ))}
+      {[0.2, 0.42].map((y) => (
+        <mesh key={y} position={[0, y - 0.06, -0.05]} castShadow>
+          <boxGeometry args={[5.4, 0.08, 0.05]} />
+          <meshStandardMaterial color={color} roughness={0.8} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+// Cây thông đất sét ba tầng tròn mập: ở cỡ nhỏ rõ dáng hơn createPine nhiều cành mảnh
+function ClayPine({ position, height = 1.5, color, snow }) {
+  return (
+    <group position={position} scale={height / 1.5}>
+      <mesh position={[0, 0.12, 0]} castShadow>
+        <cylinderGeometry args={[0.09, 0.12, 0.3, 16]} />
+        <meshStandardMaterial color="#7a4e30" roughness={0.9} />
+      </mesh>
+      {[
+        [0.5, 0.52, 0.62],
+        [0.85, 0.41, 0.55],
+        [1.17, 0.29, 0.5],
+      ].map(([y, r, h]) => (
+        <group key={y} position={[0, y, 0]}>
+          <mesh castShadow receiveShadow>
+            <coneGeometry args={[r, h, 32]} />
+            <meshStandardMaterial color={color} roughness={0.75} />
+          </mesh>
+          {snow && (
+            <mesh position={[0, h * 0.26, 0]}>
+              <coneGeometry args={[r * 0.55, h * 0.55, 32]} />
+              <meshStandardMaterial color="#ffffff" roughness={0.8} />
+            </mesh>
+          )}
+        </group>
+      ))}
+    </group>
+  );
+}
+
+// Tranh ngang: sky = [màu trên, màu chân trời], sun = màu mặt trời/trăng
+const BANNERS = {
+  banner_spring: {
+    sky: ['#7cc8f2', '#e6f7e0'],
+    sun: '#fffbe0',
+    scene: () => (
+      <>
+        <Hills ground="#5aa83a" far="#7dbb62" />
+        <Fence color="#b98350" />
+        <ClayPine height={1.85} position={[-1.95, -0.2, -0.2]} color="#3f9a4c" />
+        <ClayPine height={1.3} position={[-1.3, -0.1, -0.35]} color="#58b25a" />
+        <Bush look={THEMES.spring.shrub} position={[1.95, -0.2, -0.2]} r={0.5} />
+        {[
+          [-0.75, 0.55, ['#ff6f91', '#ff8fab']],
+          [-0.15, 0.8, ['#ffd34d', '#ffe07a']],
+          [0.45, 0.5, ['#ff7fb0', '#ffa6c9']],
+          [1.05, 0.8, ['#b58cf0', '#c9a8f7']],
+        ].map(([x, z, colors], i) => (
+          <Fit key={x} create={() => createTulipClump({ colors })} height={0.78} position={[x, -0.06, z]} turn={i * 1.3} />
+        ))}
+      </>
+    ),
+  },
+  banner_autumn: {
+    sky: ['#f29a5c', '#ffe9bf'],
+    sun: '#fff2c4',
+    scene: () => (
+      <>
+        <Hills ground="#c08a2c" far="#cf7f40" />
+        <Fence color="#9a6236" />
+        <Fit create={() => createTree('maple')} height={2.15} position={[-1.45, -0.15, 0]} />
+        <Fit create={() => createTree('maple')} height={1.5} position={[1.95, -0.2, -0.5]} turn={2} />
+        <LeafPile position={[-0.35, -0.02, 0.7]} seed={3} radius={0.42} />
+        <Pumpkin position={[0.5, 0, 0.65]} scale={0.95} turn={0.4} />
+        <Pumpkin position={[0.98, -0.03, 0.85]} scale={0.62} color="#f2a03a" turn={1.2} />
+      </>
+    ),
+  },
+  banner_winter: {
+    sky: ['#5b93d6', '#dceefb'],
+    sun: '#ffffff',
+    snow: true,
+    scene: () => (
+      <>
+        <Hills ground="#dcecf8" far="#93bcdf" />
+        <Fence color="#8d6b52" snow />
+        <Fit create={() => createTree('frost')} height={2.1} position={[-1.45, -0.15, 0]} />
+        <ClayPine height={1.65} position={[1.95, -0.2, -0.2]} color="#3d8f7c" snow />
+        <Crystals position={[1.35, -0.08, 0.4]} color={THEMES.winter.crystal} />
+        <Snowman position={[0.35, -0.03, 0.5]} scale={0.68} turn={-0.15} />
+        <SnowMound position={[-0.5, -0.04, 0.9]} r={0.36} />
+      </>
+    ),
+  },
+  banner_sakura: {
+    sky: ['#f9a9c8', '#fff3f7'],
+    sun: '#ffffff',
+    scene: () => (
+      <>
+        <Hills ground="#74b552" far="#e58fb0" />
+        <Fence color="#fff4ee" />
+        <Fit create={() => createTree('sakura')} height={2.15} position={[-1.25, -0.12, 0.1]} />
+        <Fit create={() => createTree('sakura')} height={1.6} position={[1.85, -0.2, -0.4]} turn={2} />
+        <Bush look={THEMES.sakura.shrub} position={[0.35, -0.04, 0.55]} r={0.36} />
+        <Bush look={THEMES.sakura.shrub} position={[0.98, -0.06, 0.75]} r={0.27} seed={9} />
+      </>
+    ),
+  },
+};
+for (const [k, b] of Object.entries(BANNERS)) SCENES[k] = b.scene;
+
+const WIDE = [640, 320];
+// Chụp tranh ngang: camera thấp nhìn vào vườn, bầu trời tô bằng canvas 2D phía sau cảnh
+function shootBanner({ gl, scene }, { sky, sun, snow }) {
+  const [w, h] = WIDE;
+  const cam = new THREE.PerspectiveCamera(24, w / h, 0.1, 50);
+  cam.position.set(0, 1.15, 6.6);
+  cam.lookAt(0, 0.68, 0);
+  const { key } = stage;
+  key.position.set(-3, 5, 5);
+  key.target.position.set(0, 0, 0);
+  Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 16 });
+  key.shadow.camera.updateProjectionMatrix();
+  key.target.updateMatrixWorld();
+  const exposure = gl.toneMappingExposure;
+  gl.toneMappingExposure = exposure * 0.82; // cảnh nhiều mặt sáng, giảm phơi sáng cho màu đậm
+  gl.setPixelRatio(1);
+  gl.setSize(w * 2, h * 2, false);
+  gl.render(scene, cam);
+  gl.toneMappingExposure = exposure;
+
+  const c = document.createElement('canvas');
+  [c.width, c.height] = WIDE;
+  const g = c.getContext('2d');
+  const bg = g.createLinearGradient(0, 0, 0, h * 0.75);
+  bg.addColorStop(0, sky[0]);
+  bg.addColorStop(1, sky[1]);
+  g.fillStyle = bg;
+  g.fillRect(0, 0, w, h);
+  const glow = g.createRadialGradient(w * 0.66, h * 0.24, h * 0.09, w * 0.66, h * 0.24, h * 0.4);
+  glow.addColorStop(0, sun);
+  glow.addColorStop(0.02, `${sun}77`);
+  glow.addColorStop(1, `${sun}00`);
+  g.fillStyle = glow;
+  g.fillRect(0, 0, w, h);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(gl.domElement, 0, 0, w, h);
+  if (snow) {
+    g.fillStyle = '#ffffffdd';
+    for (let i = 0; i < 34; i += 1) {
+      g.beginPath();
+      g.arc((i * 0.618034 * w) % w, ((i * 0.754878) % 1) * h * 0.8, 2 + (i % 3), 0, 7);
+      g.fill();
+    }
+  }
+  return { wide: c.toDataURL('image/webp', 0.9) };
+}
+
 let stage = null;
 // Ánh sáng/cảnh của Xưởng Icon chuyển sang scene của R3F; camera chụp là camera của makeStage
 function onCreated({ gl, scene }) {
@@ -232,6 +429,10 @@ function Shooter({ name, onShot }) {
   useEffect(() => {
     let id = requestAnimationFrame(() => {
       id = requestAnimationFrame(() => {
+        if (BANNERS[name]) {
+          onShot(shootBanner({ gl, scene }, BANNERS[name]));
+          return;
+        }
         const cam = stage.camera;
         frame(cam, ref.current, PAD[name] ?? 1.08);
         gl.render(scene, cam);
@@ -266,10 +467,9 @@ function App() {
   const out = useRef({});
   const name = NAMES[i];
   const onShot = (urls) => {
-    out.current[`${name}@128`] = urls[128];
-    out.current[`${name}@256`] = urls[256];
+    for (const [size, url] of Object.entries(urls)) out.current[`${name}@${size}`] = url;
     const fig = document.createElement('figure');
-    fig.innerHTML = `<img src="${urls[256]}" alt=""><figcaption>${name}</figcaption>`;
+    fig.innerHTML = `<img src="${urls.wide ?? urls[256]}" alt=""><figcaption>${name}</figcaption>`;
     document.getElementById('grid').appendChild(fig);
     if (i + 1 >= NAMES.length) {
       document.getElementById('out').textContent = JSON.stringify(out.current);

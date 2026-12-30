@@ -541,7 +541,7 @@ export default function GardenScene({
 
       <Island theme={theme} size={size} nextLevel={nextLevel} plants={mainPlants}>
         {mainPlants.map((p) => (
-          <Plant key={p.id} kind={p.kind} stage={p.stage} withered={p.withered} position={slotToPosition(p.x, p.y)} />
+          <Plant key={p.id} kind={p.kind} stage={p.stage} withered={p.withered} dead={p.dead} position={slotToPosition(p.x, p.y)} />
         ))}
       </Island>
 

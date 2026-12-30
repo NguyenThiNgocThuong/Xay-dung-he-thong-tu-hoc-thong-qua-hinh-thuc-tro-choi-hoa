@@ -37,6 +37,8 @@ function toPlant(p, now = new Date()) {
     moist: state.moist,
     thirsty: state.thirsty,
     withered: state.withered,
+    dead: state.dead,
+    daysToDeath: state.daysToDeath,
     idleDays: state.idleDays,
     nextStage: state.nextStage,
     toNext: state.toNext,
@@ -212,8 +214,9 @@ export async function plantMany(conn, userId, { itemId, slots }) {
 
 // Dời cây sang ô trống khác đã mở khóa, kể cả sang khu mở rộng; giữ nguyên giai đoạn, độ ẩm, số lần thu hoạch
 export async function movePlant(conn, userId, plantId, { zone, x, y }) {
-  const [[plant]] = await conn.query('SELECT id, zone, slot_x, slot_y FROM plants WHERE id = ? AND user_id = ? FOR UPDATE', [plantId, userId]);
+  const [[plant]] = await conn.query('SELECT * FROM plants WHERE id = ? AND user_id = ? FOR UPDATE', [plantId, userId]);
   if (!plant) throw new ApiError(404, 'Không tìm thấy cây');
+  if (stateOf(plant).dead) throw new ApiError(400, 'Cây đã chết, chỉ dọn đi được thôi');
   if (plant.zone === zone && plant.slot_x === x && plant.slot_y === y) return;
   const reason = checkSlot(await userLevel(conn, userId), zone, x, y);
   if (reason) throw new ApiError(400, reason);
@@ -244,7 +247,7 @@ export async function addWater(conn, userId, drops) {
 }
 
 // Tưới cây bằng nước trong bình. plantId = một cây; bỏ trống = tưới mọi cây cần nước (ưu tiên cây héo, rồi cây khát).
-// Cây còn ẩm (vừa tưới trong moistHours giờ) thì bỏ qua, không tốn nước. Mỗi cây tưới tốn water.perPlant giọt:
+// Cây đã chết thì không tưới được nữa. Cây còn ẩm (vừa tưới trong moistHours giờ) thì bỏ qua, không tốn nước. Mỗi cây tưới tốn water.perPlant giọt:
 //  - cây đang héo: hồi lại (lần này không cộng sinh trưởng; phần thụt giai đoạn do bỏ bê được lưu lại)
 //  - cây khỏe/khát: +1 lần tưới, có thể lên giai đoạn
 // Hết nước giữa chừng thì dừng. Trả về { watered, revived, grown, skipped (còn ẩm), lacking (thiếu nước), water }
@@ -258,7 +261,9 @@ export async function waterPlants(conn, userId, { plantId = null } = {}) {
   const [[user]] = await conn.query('SELECT water FROM users WHERE id = ? FOR UPDATE', [userId]);
 
   const now = new Date();
-  const states = plants.map((p) => ({ p, s: stateOf(p, now) }));
+  const all = plants.map((p) => ({ p, s: stateOf(p, now) }));
+  const states = all.filter(({ s }) => !s.dead);
+  if (plantId && states.length === 0) throw new ApiError(400, 'Cây đã chết, không cứu được nữa. Hãy dọn đi để trồng cây mới');
   const rank = ({ s }) => (s.withered ? 0 : s.thirsty ? 1 : 2);
   const need = states.filter(({ s }) => !s.moist).sort((a, b) => rank(a) - rank(b) || b.s.idleDays - a.s.idleDays);
   const result = { watered: 0, revived: 0, grown: 0, skipped: states.length - need.length, lacking: 0 };

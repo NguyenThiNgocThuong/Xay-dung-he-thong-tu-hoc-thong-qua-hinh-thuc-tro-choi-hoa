@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chainBonusFor, sessionUnits, timeScaleFor, chainBonus, chainLength, chainRestMinutes, foodFits, accessoryFits, accessorySlots, carriedSpecies, slotsClash, deepFocusBonus, goalEarnsReward, sessionMinutes, taskEarnsReward, levelForXp, nextStreak, petStageForLevel, sessionReward } from '../src/utils/rules.js';
+import config from '../src/config/gamification.config.js';
+import { breaksFor, stageCanEat, chainBonus, chainKeepMinutes, chainOf, chainRestMinutes, milestoneReward, sessionGrowth, sessionWater, timeScaleFor, foodFits, accessoryFits, accessorySlots, carriedSpecies, slotsClash, deepFocusBonus, goalEarnsReward, sessionMinutes, taskEarnsReward, levelForXp, nextStreak, streakNow, petStageForLevel, sessionReward } from '../src/utils/rules.js';
 import { validate } from '../src/utils/validate.js';
+
+test('streakNow: còn chuỗi khi học hôm nay hoặc hôm qua, nghỉ từ một ngày trọn thì về 0', () => {
+  assert.equal(streakNow(6, '2027-01-01', '2027-01-01'), 6);
+  assert.equal(streakNow(6, '2026-12-31', '2027-01-01'), 6);
+  assert.equal(streakNow(6, '2026-12-30', '2027-01-01'), 0);
+  assert.equal(streakNow(0, null, '2027-01-01'), 0);
+});
 
 test('nextStreak: học liên tiếp thì tăng, đứt quãng thì về 1, cùng ngày thì giữ', () => {
   const base = { today: '2026-11-16', current: 4, longest: 9 };
@@ -67,29 +75,19 @@ test('foodFits: món riêng chỉ đúng loài ăn, món chung ai cũng ăn', ()
   assert.equal(foodFits('bunny', 'food_carrot'), true);
   assert.equal(foodFits('cat', 'food_carrot'), false);
   assert.equal(foodFits('dog', 'food_bone'), true);
-  assert.equal(foodFits('hamster', 'food_apple'), true);
+  assert.equal(foodFits('hamster', 'food_milk'), true);
 });
 
-test('chainLength: phiên bắt đầu ngay sau phiên trước (trong thời gian chờ xác nhận) thì nối chuỗi', () => {
-  const prev = [
-    { started_at: '2026-11-16 09:30:00', ended_at: '2026-11-16 09:55:10' },
-    { started_at: '2026-11-16 09:05:00', ended_at: '2026-11-16 09:29:50' },
-    { started_at: '2026-11-16 07:00:00', ended_at: '2026-11-16 07:25:00' }, // cách xa: đứt chuỗi
-  ];
-  assert.equal(chainLength('2026-11-16 09:55:30', prev), 3);
-  assert.equal(chainLength('2026-11-16 10:10:00', prev), 1); // nghỉ 15 phút rồi mới học
-  assert.equal(chainLength('2026-11-16 09:55:30', []), 1);
-  assert.equal(chainLength('2026-11-16 09:57:00', prev), 1); // không xác nhận trong 60 giây: đứt chuỗi
-});
-
-test('chainBonus/chainRestMinutes: thưởng chuyên cần và giờ nghỉ tăng theo chuỗi', () => {
-  assert.equal(chainBonus(1), null);
-  assert.equal(chainBonus(2).coins, 5);
-  assert.equal(chainBonus(3).water, 1);
-  assert.equal(chainBonus(9).coins, 25);
-  assert.equal(chainRestMinutes(1, 5), 5);
-  assert.equal(chainRestMinutes(4, 5), 20);
-  assert.equal(chainRestMinutes(10, 5), 30);
+test('stageCanEat: bé còn non chỉ uống sữa, từ thiếu niên ăn được mọi món (kể cả sữa)', () => {
+  for (const stage of ['egg', 'baby']) {
+    assert.equal(stageCanEat(stage, 'food_milk'), true);
+    assert.equal(stageCanEat(stage, 'food_cookie'), false);
+    assert.equal(stageCanEat(stage, 'food_carrot'), false);
+  }
+  for (const stage of ['teen', 'adult']) {
+    assert.equal(stageCanEat(stage, 'food_milk'), true);
+    assert.equal(stageCanEat(stage, 'food_cookie'), true);
+  }
 });
 
 test('thời gian ảo: tài khoản demo x60, 25 giây thật = 25 phút', () => {
@@ -98,18 +96,80 @@ test('thời gian ảo: tài khoản demo x60, 25 giây thật = 25 phút', () =
   const s = { started_at: '2026-11-16 10:00:00', paused_seconds: 0, planned_minutes: 25 };
   assert.equal(sessionMinutes(s, new Date('2026-11-16T10:00:25'), 60), 25);
   assert.equal(sessionMinutes(s, new Date('2026-11-16T10:00:25')), 0);
-  // chuỗi: chờ 10 giây thật (tự học tiếp) vẫn nối chuỗi; nghỉ hẳn vài phút thật thì đứt
-  const prev = [{ started_at: '2026-11-16 09:59:35', ended_at: '2026-11-16 09:59:58' }];
-  assert.equal(chainLength('2026-11-16 10:00:08', prev, 60), 2);
-  assert.equal(chainLength('2026-11-16 10:03:00', prev, 60), 1);
 });
 
-test('mỗi phiên tính là 1 phiên dù dài bao nhiêu phút', () => {
-  assert.equal(sessionUnits(25), 1);
-  assert.equal(sessionUnits(90), 1);
-  const prev = [{ started_at: '2026-11-16 09:00:00', ended_at: '2026-11-16 09:50:00', actual_minutes: 50 }];
-  assert.equal(chainLength('2026-11-16 09:50:20', prev, 1, 1), 2);
-  assert.deepEqual(chainBonusFor(2, 1), { coins: 5, water: 0 });
+// Học 100 phút liền, mỗi phiên `length` phút, rồi cộng mọi phần thưởng như finishSession
+function studyTogether(length, perk = null, total = 100) {
+  const sum = { xp: 0, coins: 0, water: 0, satiety: 0, growth: 0 };
+  for (let before = 0; before < total; before += length) {
+    const base = sessionReward(length, sum.xp, perk, before);
+    const steady = milestoneReward(before, before + length);
+    sum.xp += base.xp;
+    sum.coins += base.coins + steady.coins;
+    sum.water += sessionWater(length, before) + steady.water;
+    sum.satiety += steady.milestones * config.pet.satietyPerMilestone;
+    sum.growth += sessionGrowth(length, perk, before);
+  }
+  return sum;
+}
+
+test('thưởng theo phút cộng dồn: chia 100 phút kiểu nào cũng được như nhau', () => {
+  for (const length of [100, 50, 25, 20, 5]) {
+    assert.deepEqual(studyTogether(length), { xp: 100, coins: 50, water: 12, satiety: 40, growth: 100 }, `phiên ${length} phút`);
+  }
+  for (const { perk } of config.pet.species) {
+    for (const length of [50, 25, 20, 5]) assert.deepEqual(studyTogether(length, perk), studyTogether(100, perk), `${perk.type} ${length} phút`);
+  }
+});
+
+test('breaksFor: giờ nghỉ tự tính theo số phút học, bản sao phía client khớp server', async () => {
+  assert.deepEqual(breaksFor(25), { short: 5, long: 15, sessionsBeforeLong: 4 });
+  assert.deepEqual(breaksFor(50), { short: 10, long: 20, sessionsBeforeLong: 2 });
+  assert.deepEqual(breaksFor(5), { short: 3, long: 15, sessionsBeforeLong: 10 });
+  assert.deepEqual(breaksFor(120), { short: 20, long: 30, sessionsBeforeLong: 2 });
+  const client = await import('../../client/src/data/pomodoro.js');
+  for (let focus = 5; focus <= 120; focus++) assert.deepEqual(client.breaksFor(focus), breaksFor(focus));
+});
+
+test('milestoneReward: phút lẻ dồn sang phiên sau, mốc đầu không có xu chuyên cần', () => {
+  assert.deepEqual(milestoneReward(0, 24), { milestones: 0, coins: 0, water: 0 });
+  assert.deepEqual(milestoneReward(0, 25), { milestones: 1, coins: 0, water: 0 });
+  assert.deepEqual(milestoneReward(40, 60), { milestones: 1, coins: 5, water: 0 });
+  assert.deepEqual(milestoneReward(0, 150), { milestones: 6, coins: 5 + 10 + 15 + 15 + 25, water: 5 });
+  assert.equal(chainBonus(1), null);
+  assert.equal(chainBonus(9).coins, 25);
+});
+
+// Phiên học từ giờ `from` tới `to` (HH:mm:ss)
+const studied = (from, to, minutes) => ({ started_at: `2026-11-16 ${from}`, ended_at: `2026-11-16 ${to}`, actual_minutes: minutes });
+const BREAKS = { short: 5, long: 15 };
+
+test('chainOf: học liền thì cộng dồn, nghỉ trong giờ cho phép vẫn giữ chuỗi, nghỉ quá lâu thì chuỗi mới', () => {
+  const prev = [studied('09:00:00', '09:25:00', 25), studied('09:25:30', '09:50:30', 25)];
+  assert.deepEqual(chainOf(prev, studied('09:51:00', '10:16:00', 25), BREAKS), { sessions: 3, minutes: 75, runSessions: 3, runMinutes: 75 });
+  // nghỉ 15 phút (giờ nghỉ dài): giữ chuỗi, phần học liền đếm lại
+  assert.deepEqual(chainOf(prev, studied('10:05:30', '10:30:30', 25), BREAKS), { sessions: 3, minutes: 75, runSessions: 1, runMinutes: 25 });
+  // nghỉ 20 phút sau 50 phút học: quá giờ cho phép
+  assert.deepEqual(chainOf(prev, studied('10:10:30', '10:35:30', 25), BREAKS), { sessions: 1, minutes: 25, runSessions: 1, runMinutes: 25 });
+  assert.equal(chainOf([], studied('09:00:00', '09:25:00', 25), BREAKS).sessions, 1);
+});
+
+test('chainOf: học liền càng lâu thì được nghỉ càng lâu mà vẫn giữ chuỗi', () => {
+  const long = [studied('08:00:00', '09:40:00', 100)];
+  assert.equal(chainOf(long, studied('10:00:00', '10:25:00', 25), BREAKS).minutes, 125); // nghỉ 20 phút
+  assert.equal(chainOf(long, studied('10:05:00', '10:30:00', 25), BREAKS).minutes, 25); // nghỉ 25 phút
+  assert.equal(chainRestMinutes(10, 5), 5);
+  assert.equal(chainRestMinutes(100, 5), 20);
+  assert.equal(chainRestMinutes(300, 5), 30);
+  assert.equal(chainKeepMinutes(25, BREAKS), 15);
+  assert.equal(chainKeepMinutes(100, BREAKS), 20);
+});
+
+test('chainOf thời gian ảo: giờ nghỉ chạy nhanh, thời gian chờ xác nhận vẫn là giây thật', () => {
+  const prev = [studied('10:00:00', '10:00:25', 25)];
+  assert.equal(chainOf(prev, studied('10:01:35', '10:02:00', 25), BREAKS, 60).runSessions, 2); // 70 giây thật: vẫn là học liền
+  assert.equal(chainOf(prev, studied('10:01:50', '10:02:15', 25), BREAKS, 60).sessions, 2); // thêm 15 giây = 15 phút ảo nghỉ
+  assert.equal(chainOf(prev, studied('10:02:05', '10:02:30', 25), BREAKS, 60).sessions, 1);
 });
 
 test('carriedSpecies: bé chưa mở khóa thì về bé mặc định', () => {

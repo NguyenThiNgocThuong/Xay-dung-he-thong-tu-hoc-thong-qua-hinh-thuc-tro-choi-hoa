@@ -3,16 +3,21 @@
  * VAI TRÒ:
  *   - Xem quảng cáo: chiến dịch do admin đăng (ad_campaigns). startAdView ghi lượt xem theo giờ server; completeAdView
  *     chỉ thưởng khi đã xem đủ thời lượng, còn lượt trong ngày và chiến dịch còn mở (thưởng ghi rewards loại 'ad').
- *   - Nạp xu: thanh toán GIẢ LẬP. createTopup tạo giao dịch chờ; confirmTopup (người dùng bấm "đã thanh toán" hoặc admin
- *     xác nhận) cộng xu; refundTopup (admin) trừ lại xu.
+ *   - Nạp xu, không có tiền thật: giả lập (người dùng bấm "đã thanh toán") hoặc sandbox của MoMo/ZaloPay (startGatewayTopup tạo đơn,
+ *     syncGatewayTopup hỏi cổng, đã trả mới cộng xu). createTopup tạo giao dịch chờ; confirmTopup cộng xu; refundTopup (admin) trừ lại xu.
  * Hàm nhận `conn` thì phải chạy trong transaction.
  */
 import crypto from 'node:crypto';
-import pool from '../config/db.js';
+import pool, { withTransaction } from '../config/db.js';
 import config from '../config/gamification.config.js';
 import ApiError from '../utils/ApiError.js';
 import { adViewProblem, adViewsLeft, topupProblem } from '../utils/rules.js';
 import { applyReward } from './gamification.service.js';
+import * as momo from './momo.service.js';
+import * as zalopay from './zalopay.service.js';
+
+// Các cổng thanh toán, khóa = topups.method; mỗi cổng có createPayment và queryPayment
+const GATEWAYS = { momo: { name: 'MoMo', ...momo }, zalopay: { name: 'ZaloPay', ...zalopay } };
 
 // Điều kiện chiến dịch đang mở: bật, trong khoảng ngày chạy, chưa hết lượt xem có thưởng
 export const CAMPAIGN_OPEN = `c.is_active = 1
@@ -37,6 +42,9 @@ export const toTopup = (t) => ({
   amountVnd: t.amount_vnd,
   coins: t.coins,
   status: t.status,
+  method: t.method,
+  payUrl: t.status === 'pending' ? t.pay_url : null,
+  gatewayTransId: t.gateway_trans_id,
   note: t.note,
   createdAt: t.created_at,
   paidAt: t.paid_at,
@@ -77,6 +85,7 @@ export async function coinsOverview(userId) {
 export async function startAdView(conn, userId, campaignId) {
   const [[c]] = await conn.query(`SELECT c.* FROM ad_campaigns c WHERE c.id = ? AND ${CAMPAIGN_OPEN}`, [campaignId]);
   if (!c) throw new ApiError(404, 'Quảng cáo này không còn chạy');
+  await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]); // xếp hàng các lượt mở cùng lúc
   if (adViewsLeft(await viewsToday(conn, userId)) === 0) {
     throw new ApiError(429, `Hôm nay bạn đã xem đủ ${config.ads.maxViewsPerDay} quảng cáo, mai quay lại nhé`);
   }
@@ -93,6 +102,12 @@ export async function completeAdView(conn, userId, viewId) {
   );
   if (!v) throw new ApiError(404, 'Không tìm thấy lượt xem');
   if (v.completed_at) throw new ApiError(409, 'Lượt xem này đã nhận xu rồi');
+  // khóa dòng người dùng: báo xem xong nhiều lượt cùng lúc không vượt được số lượt mỗi ngày
+  await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
+  // mỗi lúc chỉ xem một quảng cáo: mở lượt mới thì lượt cũ chưa xem xong mất hiệu lực (không mở sẵn nhiều lượt
+  // rồi chờ một lần để nhận xu của tất cả)
+  const [[newer]] = await conn.query('SELECT id FROM ad_views WHERE user_id = ? AND id > ? LIMIT 1', [userId, viewId]);
+  if (newer) throw new ApiError(409, 'Bạn đã mở một quảng cáo khác sau lượt này, lượt này không còn được thưởng');
   const [[now]] = await conn.query('SELECT NOW() AS t');
   const problem = adViewProblem(new Date(v.started_at), new Date(now.t), v.duration_seconds);
   if (problem) throw new ApiError(400, problem);
@@ -115,7 +130,7 @@ async function loadTopup(conn, id, lock = false) {
 }
 
 // Tạo giao dịch nạp đang chờ thanh toán (giả lập); giá và số xu chép từ gói lúc tạo
-export async function createTopup(conn, userId, packageId) {
+export async function createTopup(conn, userId, packageId, method = 'demo') {
   const [[p]] = await conn.query('SELECT * FROM coin_packages WHERE id = ? AND is_active = 1', [packageId]);
   if (!p) throw new ApiError(404, 'Gói nạp không tồn tại hoặc đã ngừng bán');
   const [[{ n }]] = await conn.query(
@@ -124,12 +139,13 @@ export async function createTopup(conn, userId, packageId) {
   );
   if (n >= config.topup.maxPendingPerUser) throw new ApiError(429, 'Bạn còn nhiều giao dịch đang chờ, hãy hoàn tất hoặc hủy bớt');
   const code = config.topup.codePrefix + crypto.randomBytes(4).toString('hex').toUpperCase();
-  const [r] = await conn.query('INSERT INTO topups (user_id, package_id, code, amount_vnd, coins) VALUES (?, ?, ?, ?, ?)', [
+  const [r] = await conn.query('INSERT INTO topups (user_id, package_id, code, amount_vnd, coins, method) VALUES (?, ?, ?, ?, ?, ?)', [
     userId,
     p.id,
     code,
     p.price_vnd,
     p.coins + p.bonus_coins,
+    method,
   ]);
   return toTopup(await loadTopup(conn, r.insertId));
 }
@@ -139,6 +155,8 @@ export async function confirmTopup(conn, topupId, { userId = null, note = null }
   const t = await loadTopup(conn, topupId, true);
   if (userId != null && t.user_id !== userId) throw new ApiError(404, 'Không tìm thấy giao dịch');
   const [[now]] = await conn.query('SELECT NOW() AS t');
+  // giao dịch qua cổng chỉ được cộng xu khi cổng báo đã trả (syncGatewayTopup), người dùng không tự xác nhận được
+  if (userId != null && t.method !== 'demo') throw new ApiError(409, `Giao dịch này thanh toán qua ${GATEWAYS[t.method].name}, không tự xác nhận được`);
   const problem =
     userId != null ? topupProblem({ status: t.status, createdAt: new Date(t.created_at) }, new Date(now.t)) : t.status !== 'pending' ? 'Giao dịch đã xử lý xong' : null;
   if (problem) throw new ApiError(409, problem);
@@ -147,11 +165,47 @@ export async function confirmTopup(conn, topupId, { userId = null, note = null }
   return toTopup(await loadTopup(conn, t.id));
 }
 
+// Nạp qua cổng (method: momo | zalopay): tạo giao dịch chờ rồi xin trang thanh toán. Gọi cổng ngoài transaction để không giữ khóa CSDL khi chờ mạng
+export async function startGatewayTopup(userId, packageId, method) {
+  const topup = await withTransaction((conn) => createTopup(conn, userId, packageId, method));
+  try {
+    const payUrl = await GATEWAYS[method].createPayment(topup);
+    await pool.query('UPDATE topups SET pay_url = ? WHERE id = ?', [payUrl, topup.id]);
+    return { ...topup, payUrl };
+  } catch (err) {
+    await pool.query("UPDATE topups SET status = 'cancelled', note = ? WHERE id = ?", [`Không tạo được đơn ${GATEWAYS[method].name}`, topup.id]);
+    throw err;
+  }
+}
+
+// Hỏi cổng thanh toán rồi cập nhật giao dịch: đã trả thì cộng xu (đúng một lần nhờ khóa dòng), thất bại thì hủy.
+// Trả { topup, message }
+export async function syncGatewayTopup(userId, topupId) {
+  const before = await loadTopup(pool, topupId);
+  const gateway = GATEWAYS[before.method];
+  if (before.user_id !== userId || !gateway) throw new ApiError(404, 'Không tìm thấy giao dịch');
+  if (before.status !== 'pending') return { topup: toTopup(before), message: '' };
+  const result = await gateway.queryPayment(toTopup(before));
+  return withTransaction(async (conn) => {
+    const t = await loadTopup(conn, topupId, true);
+    // hai yêu cầu kiểm tra cùng lúc: yêu cầu sau thấy giao dịch đã xử lý thì dừng
+    if (t.status === 'pending' && result.state === 'paid') {
+      await conn.query('UPDATE topups SET gateway_trans_id = ? WHERE id = ?', [result.transId, t.id]);
+      await confirmTopup(conn, t.id);
+    } else if (t.status === 'pending' && result.state === 'failed') {
+      await conn.query("UPDATE topups SET status = 'cancelled', note = ? WHERE id = ?", [`${gateway.name}: ${result.message}`.slice(0, 255), t.id]);
+    }
+    return { topup: toTopup(await loadTopup(conn, t.id)), message: result.message };
+  });
+}
+
 // Người dùng hủy giao dịch đang chờ
 export async function cancelTopup(conn, userId, topupId) {
   const t = await loadTopup(conn, topupId, true);
   if (t.user_id !== userId) throw new ApiError(404, 'Không tìm thấy giao dịch');
   if (t.status !== 'pending') throw new ApiError(409, 'Giao dịch đã xử lý xong');
+  // đơn qua cổng có thể vừa được trả: chỉ hủy theo kết quả cổng báo về
+  if (t.method !== 'demo') throw new ApiError(409, `Giao dịch này hãy hủy trên trang thanh toán của ${GATEWAYS[t.method].name}`);
   await conn.query("UPDATE topups SET status = 'cancelled' WHERE id = ?", [t.id]);
   return toTopup(await loadTopup(conn, t.id));
 }

@@ -1,15 +1,8 @@
 import http from './http.js';
 
+// Vật phẩm có sẵn trong game (không thêm/xóa); saleLock: 'gift' | 'harvest' = không bán được, null = bật/tắt bán được
 export const listItems = () => http.get('/admin/items').then((r) => r.data.items);
-export const createItem = (data) => http.post('/admin/items', data).then((r) => r.data.item);
 export const updateItem = (id, data) => http.patch(`/admin/items/${id}`, data).then((r) => r.data.item);
-// Vật phẩm đã có người dùng thì chỉ ngừng bán: trả về { deactivated, item } thay vì { deleted }
-export const deleteItem = (id) => http.delete(`/admin/items/${id}`).then((r) => r.data);
-
-export const listCategories = () => http.get('/admin/categories').then((r) => r.data.categories);
-export const createCategory = (data) => http.post('/admin/categories', data).then((r) => r.data.category);
-export const updateCategory = (id, data) => http.patch(`/admin/categories/${id}`, data).then((r) => r.data.category);
-export const deleteCategory = (id) => http.delete(`/admin/categories/${id}`);
 
 // Thống kê hệ thống
 export const getSystemStats = () => http.get('/admin/stats').then((r) => r.data);
@@ -38,3 +31,11 @@ export const refundTopup = (id, note) => http.post(`/admin/topups/${id}/refund`,
 // Quà sự kiện
 export const listGifts = () => http.get('/admin/gifts').then((r) => r.data.gifts);
 export const createGift = (data) => http.post('/admin/gifts', data).then((r) => r.data.gift);
+
+// Liên hệ thuê quảng cáo: params { status?, page? }; status: new | contacted | closed
+export const listInquiries = (params) => http.get('/admin/ad-inquiries', { params }).then((r) => r.data);
+export const updateInquiry = (id, data) => http.patch(`/admin/ad-inquiries/${id}`, data).then((r) => r.data.inquiry);
+export const replyInquiry = (id, data) => http.post(`/admin/ad-inquiries/${id}/reply`, data).then((r) => r.data);
+
+// Doanh thu nạp xu theo kỳ: range = 7d | 30d | 90d | 12m
+export const getRevenue = (range) => http.get('/admin/revenue', { params: { range } }).then((r) => r.data);

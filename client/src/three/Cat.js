@@ -425,7 +425,7 @@ export function createCat() {
     mouth.material.map = mood === 'sad' ? frownTex : mood === 'hungry' ? hungryTex : smileTex;
     mouth.material.needsUpdate = true;
     M.blush.opacity = mood === 'sad' ? 0.35 : 1;
-    tear.visible = mood === 'sad';
+    tear.visible = false; // khóc vẽ ở Pet.jsx (Tears, nước mắt cả hai mắt)
   }
   // Tỉ lệ đầu/mắt/tai/đuôi/lông theo giai đoạn (stageLook.js)
   // Mèo con mắt xanh dương, chưa cài nơ, chưa đeo vòng cổ; thiếu niên mắt xanh lục, cài nơ; trưởng thành thêm vòng cổ trái tim
@@ -600,5 +600,5 @@ export function createCat() {
   const holding = () => state.sitT >= 0 || state.pose > 0.05;
 
   applyPose(0);
-  return { root, head, update, setMood, setStage, hop, wave, give, play, holding, dispose };
+  return { root, head, eyes, update, setMood, setStage, hop, wave, give, play, holding, dispose };
 }

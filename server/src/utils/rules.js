@@ -4,13 +4,14 @@
  * CÁC NHÓM HÀM:
  *   - Chuỗi ngày & cấp: nextStreak, levelForXp.
  *   - Phiên học: sessionSeconds/sessionMinutes (tính phút từ giờ server, trừ tạm dừng, cắt ở lần hỏi chưa trả lời),
- *     activeUntil, sessionReward (XP/xu có trần ngày + kỹ năng thú cưng), chainLength/chainBonus (chuỗi phiên),
- *     deepFocusBonus (phiên dài), taskEarnsReward/goalEarnsReward (chống tự bấm xong để lấy thưởng).
+ *     activeUntil, sessionReward (XP/xu có trần ngày + kỹ năng thú cưng), chainOf (chuỗi phiên),
+ *     milestoneReward (thưởng mốc 25 phút cộng dồn), deepFocusBonus (phiên dài), taskEarnsReward/goalEarnsReward (chống tự bấm xong để lấy thưởng).
  *   - Thú cưng: petLevel, petStageForLevel, satietyNow/homeSatietyNow (độ no giảm theo thời gian), petMood, accessoryFits, foodFits,
  *     slotsClash (hai phụ kiện tranh chỗ đeo), carriedSpecies.
  *   - Khu vườn: plantStateNow (giai đoạn, ẩm/khát/héo tính tại thời điểm đọc), plantStageFor, sessionWater,
  *     harvestCoins, gardenSizeForLevel, checkSlot (ô có trồng được không).
  *   - Thống kê (Đợt 4): addDays, weekRange (tuần bắt đầu Thứ Hai), fillDays (điền ngày trống), summarizeDays, percentChange.
+ *   - Chợ nông sản: cropKeyOf.
  * SỬA KHI: đổi CÁCH tính luật (đổi con số thì sửa gamification.config.js). Sửa xong chạy `npm test` trong server/.
  */
 import config from '../config/gamification.config.js';
@@ -36,6 +37,10 @@ export function nextStreak({ lastDate, today, current, longest }) {
   return { current: streak, longest: Math.max(longest, streak), changed: lastDate !== today };
 }
 
+// Chuỗi ngày để hiển thị: users.current_streak chỉ ghi lại khi học phiên kế tiếp, nên không học từ hôm qua là đã đứt (0).
+// Hôm nay chưa học nhưng hôm qua có học thì chuỗi vẫn còn
+export const streakNow = (current, lastDate, today = dateString()) => (lastDate && lastDate >= previousDay(today) ? current : 0);
+
 // Cấp cao nhất có min_xp <= tổng XP. `levels` đã sắp theo min_xp tăng dần
 export function levelForXp(levels, xp) {
   let found = levels[0];
@@ -43,16 +48,38 @@ export function levelForXp(levels, xp) {
   return found;
 }
 
+// Phần tăng thêm của một đại lượng cộng dồn khi số phút trong chuỗi đi từ `before` tới `after`. Mọi phần thưởng của phiên
+// tính bằng cách này nên chia 100 phút thành mấy phiên cũng được thưởng như nhau, phút lẻ dồn sang phiên sau.
+const gained = (total, before, after) => total(after) - total(before);
+
 // Thưởng của một phiên hoàn thành: XP có trần theo ngày, xu theo số phút học.
 // perk (kỹ năng của thú cưng mang theo, xem config.pet.species) cộng thêm % XP hoặc % xu; bonusXp/bonusCoins là phần cộng thêm thực nhận.
-export function sessionReward(actualMinutes, xpEarnedToday, perk = null) {
+// before: số phút đã học trong chuỗi trước phiên này
+export function sessionReward(actualMinutes, xpEarnedToday, perk = null, before = 0) {
+  const after = before + actualMinutes;
   const room = Math.max(0, config.xp.dailyCapFromSessions - xpEarnedToday);
-  const baseXp = actualMinutes * config.xp.perMinute;
-  const baseCoins = Math.floor(actualMinutes / config.coins.minutesPerCoin);
-  const rawXp = perk?.type === 'xpBonus' ? Math.round(baseXp * (1 + perk.percent / 100)) : baseXp;
-  const coins = perk?.type === 'coinBonus' ? Math.round(baseCoins * (1 + perk.percent / 100)) : baseCoins;
+  const percent = (type) => (perk?.type === type ? perk.percent / 100 : 0);
+  const xpAt = (m) => m * config.xp.perMinute;
+  const coinsAt = (m) => Math.floor(m / config.coins.minutesPerCoin);
+  const baseXp = gained(xpAt, before, after);
+  const rawXp = baseXp + gained((m) => Math.round(xpAt(m) * percent('xpBonus')), before, after);
   const xp = Math.min(rawXp, room);
-  return { xp, coins, bonusXp: xp - Math.min(baseXp, room), bonusCoins: coins - baseCoins };
+  const bonusCoins = gained((m) => Math.round(coinsAt(m) * percent('coinBonus')), before, after);
+  return { xp, coins: gained(coinsAt, before, after) + bonusCoins, bonusXp: xp - Math.min(baseXp, room), bonusCoins };
+}
+
+// Hệ số thưởng phiên theo độ no của bé mang theo (pet.hungerPenalty): 1 khi no từ mức trung bình trở lên
+// hoặc không có bé; trả { rate, below } để giao diện báo lý do
+export function hungerRate(satiety) {
+  if (satiety == null) return { rate: 1, below: null };
+  const tier = [...config.pet.hungerPenalty].sort((a, b) => a.below - b.below).find((t) => satiety < t.below);
+  return tier ? { rate: tier.rate, below: tier.below } : { rate: 1, below: null };
+}
+
+// Số phút tính cho thú cưng lớn lên sau phiên (kỹ năng petGrowthBonus cộng thêm %)
+export function sessionGrowth(actualMinutes, perk = null, before = 0) {
+  if (perk?.type !== 'petGrowthBonus') return actualMinutes;
+  return actualMinutes + gained((m) => Math.round((m * perk.percent) / 100), before, before + actualMinutes);
 }
 
 // Bé thú cưng trong bộ sưu tập (config.pet.species); không tồn tại thì null
@@ -66,6 +93,21 @@ export const foodFits = (species, modelKey) => {
   const only = config.pet.speciesFood[modelKey];
   return !only || only === species;
 };
+
+// Giai đoạn này ăn được món này không: bé còn non chỉ uống sữa (pet.youngStages, pet.youngFood)
+export const stageCanEat = (stage, modelKey) => !config.pet.youngStages.includes(stage) || config.pet.youngFood.includes(modelKey);
+
+// Vì sao một vật phẩm không được bán: 'gift' (quà mốc thú cưng độc quyền), 'harvest' (chậu hoa chỉ có từ thu hoạch),
+// 'retired' (tính năng hoặc phong cảnh đã bỏ, không còn mô hình); null = bán được, admin tự bật/tắt
+export function saleLock(modelKey, categoryCode) {
+  const { pet, gardenDecor, shop } = config;
+  if (shop.retiredCategories.includes(categoryCode)) return 'retired';
+  if (categoryCode === config.market.category) return 'produce'; // nông sản chỉ có từ thu hoạch, bán ở Chợ
+  const themes = { pet_theme: pet.yard, garden_theme: gardenDecor }[categoryCode];
+  if (themes && !themes.themes.some((t) => themes.themePrefix + t === modelKey)) return 'retired';
+  if (pet.milestones.some((m) => m.reward.item === modelKey)) return 'gift';
+  return modelKey.startsWith(pet.decor.harvestPrefix) ? 'harvest' : null;
+}
 
 // Chỗ đeo của phụ kiện (pet.accessorySlots) và hai món có tranh chỗ nhau không (không đeo cùng lúc được)
 export const accessorySlots = (modelKey) => config.pet.accessorySlots[modelKey] ?? ['other'];
@@ -100,48 +142,67 @@ export function sessionSeconds(s, now = new Date(), scale = 1) {
 }
 export const sessionMinutes = (s, now = new Date(), scale = 1) => Math.floor(sessionSeconds(s, now, scale) / 60);
 
-// Vị trí của phiên trong chuỗi phiên liên tiếp: 1 + số phiên trước nối liền (phiên sau bắt đầu trong vòng
-// chain.confirmGraceSeconds + gapSlackSeconds giây thật sau khi phiên trước kết thúc; không xác nhận kịp là đứt chuỗi). previous: các phiên đã hoàn thành trước đó, mới nhất trước.
-// Số phiên chuẩn của một phiên hợp lệ (session.unitMinutes): ít nhất 1
-export const sessionUnits = (minutes) => (config.session.unitMinutes ? Math.max(1, Math.floor(minutes / config.session.unitMinutes)) : 1);
+// Giờ nghỉ phù hợp với phiên `focus` phút: { short, long } phút và số phiên trước mỗi lần nghỉ dài
+export function breaksFor(focus) {
+  const b = config.session.breaks;
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, Math.round(v)));
+  const short = clamp(focus / b.focusPerRest, b.minShort, b.maxShort);
+  return {
+    short,
+    long: clamp(short * b.longFactor, b.minLong, b.maxLong),
+    sessionsBeforeLong: clamp(b.longEveryMinutes / focus, b.minSessions, b.maxSessions),
+  };
+}
 
-// Mỗi phiên trước trong chuỗi đếm bằng số phiên chuẩn của nó (actual_minutes); `units` = số phiên chuẩn của phiên hiện tại.
-// Trả về vị trí phiên chuẩn cuối cùng của phiên hiện tại trong chuỗi.
-export function chainLength(startedAt, previous, scale = 1, units = 1) {
+// Số mốc thưởng (session.milestoneMinutes) đạt được với `minutes` phút học cộng dồn
+export const milestonesAt = (minutes) => Math.floor(minutes / config.session.milestoneMinutes);
+
+// Số phút nghỉ được gợi ý sau khi học liền `runMinutes` phút: restPerMilestone phút mỗi mốc, không ít hơn giờ nghỉ ngắn,
+// tối đa maxRestMinutes
+export function chainRestMinutes(runMinutes, shortBreak) {
   const c = config.session.chain;
-  // khoảng chờ tính bằng giây thật (thời gian người dùng phản ứng), không theo tốc độ thời gian ảo
-  void scale;
-  const gap = (c.confirmGraceSeconds + c.gapSlackSeconds) * 1000;
-  let start = toMs(startedAt);
-  let n = units;
-  for (const p of previous) {
-    const d = start - toMs(p.ended_at);
-    if (d > gap || d < -60000) break;
-    n += p.actual_minutes != null ? sessionUnits(p.actual_minutes) : 1;
-    start = toMs(p.started_at);
-  }
-  return n;
+  return Math.min(c.maxRestMinutes, Math.max(shortBreak, milestonesAt(runMinutes) * c.restPerMilestone));
 }
-// Thưởng chuyên cần cho phiên thứ `n` của chuỗi (mốc cao nhất có from <= n), phiên đầu chuỗi thì null
+// Nghỉ tối đa bấy nhiêu phút mà vẫn giữ chuỗi: nghỉ theo gợi ý, hoặc tới hết giờ nghỉ dài (breaksFor)
+export const chainKeepMinutes = (runMinutes, breaks) => Math.max(breaks.long, chainRestMinutes(runMinutes, breaks.short));
+
+// Chuỗi học sau khi học phiên `session` (các phiên `previous` xếp cũ trước, mới sau). Phiên bắt đầu ngay sau phiên trước
+// (trong thời gian chờ xác nhận) là học liền; bắt đầu trong giờ nghỉ cho phép thì vẫn giữ chuỗi nhưng tính lại phần học
+// liền; nghỉ lâu hơn thì chuỗi mới.
+// Trả về { sessions, minutes } của cả chuỗi và { runSessions, runMinutes } tính từ lần nghỉ gần nhất.
+// Thời gian chờ xác nhận là giây thật (người dùng phản ứng); giờ nghỉ chạy theo thời gian ảo `scale`.
+export function chainOf(previous, session, breaks, scale = 1) {
+  const c = config.session.chain;
+  const quick = (c.confirmGraceSeconds + c.gapSlackSeconds) * 1000;
+  let chain = null;
+  for (const s of [...previous, session]) {
+    const minutes = s.actual_minutes;
+    const gap = chain ? toMs(s.started_at) - chain.endedAt : Infinity;
+    const kept = gap >= -60000 && gap <= quick + (chainKeepMinutes(chain?.runMinutes ?? 0, breaks) * 60000) / scale;
+    const straight = kept && gap <= quick;
+    chain = {
+      sessions: (kept ? chain.sessions : 0) + 1,
+      minutes: (kept ? chain.minutes : 0) + minutes,
+      runSessions: (straight ? chain.runSessions : 0) + 1,
+      runMinutes: (straight ? chain.runMinutes : 0) + minutes,
+      endedAt: s.ended_at ? toMs(s.ended_at) : null,
+    };
+  }
+  const { endedAt, ...result } = chain;
+  return result;
+}
+
+// Thưởng chuyên cần của mốc thứ `n` trong chuỗi (mức cao nhất có from <= n), mốc đầu thì null
 export const chainBonus = (n) => config.session.chain.bonus.filter((b) => n >= b.from).at(-1) ?? null;
-// Thưởng chuyên cần cho một phiên phủ các vị trí (end - units + 1 .. end) của chuỗi: cộng thưởng từng vị trí, như học
-// liền từng phiên chuẩn; không có vị trí nào được thưởng thì null
-export function chainBonusFor(end, units = 1) {
-  let coins = 0;
-  let water = 0;
-  for (let pos = end - units + 1; pos <= end; pos++) {
-    const b = chainBonus(pos);
-    if (b) {
-      coins += b.coins;
-      water += b.water;
-    }
+// Các mốc đạt được khi số phút trong chuỗi đi từ `before` tới `after`: số mốc và tổng thưởng chuyên cần
+export function milestoneReward(before, after) {
+  const result = { milestones: gained(milestonesAt, before, after), coins: 0, water: 0 };
+  for (let n = milestonesAt(before) + 1; n <= milestonesAt(after); n++) {
+    const b = chainBonus(n);
+    result.coins += b?.coins ?? 0;
+    result.water += b?.water ?? 0;
   }
-  return coins || water ? { coins, water } : null;
-}
-// Số phút nghỉ sau chuỗi n phiên: restPerSession phút mỗi phiên, không ít hơn giờ nghỉ ngắn, tối đa maxRestMinutes
-export function chainRestMinutes(n, shortBreak) {
-  const c = config.session.chain;
-  return Math.min(c.maxRestMinutes, Math.max(shortBreak, n * c.restPerSession));
+  return result;
 }
 
 // Mốc thưởng tập trung sâu cao nhất đạt được (session.deepFocus), chưa đạt mốc nào thì null
@@ -218,6 +279,8 @@ export function plantStageFor(watered) {
 //  - thirsty: quá thirstyAfterDays ngày chưa tưới; withered: quá witherAfterDays ngày, ngừng lớn
 //  - đang héo, cứ thêm regressEveryDays ngày thì thụt một giai đoạn (số lần tưới lùi về mốc giai đoạn đó), không thấp hơn
 //    Nảy mầm (cây còn là hạt thì vẫn là hạt)
+//  - dead: đã ở giai đoạn thấp nhất mà tới kỳ thụt kế tiếp vẫn không được tưới; không cứu được, chỉ dọn đi (mất hạt)
+//  - daysToDeath: số ngày còn lại trước khi chết nếu không tưới (0 khi đã chết)
 //  - nextStage / toNext: giai đoạn kế tiếp và số lần tưới còn thiếu (null khi đã ra hoa)
 export function plantStateNow({ watered, lastWateredAt, plantedAt }, now = new Date()) {
   const p = config.plant;
@@ -227,27 +290,29 @@ export function plantStateNow({ watered, lastWateredAt, plantedAt }, now = new D
   const withered = idleDays >= witherDays;
   const steps = withered ? Math.floor((idleDays - witherDays) / p.regressEveryDays) : 0;
   const was = PLANT_STAGES.indexOf(plantStageFor(watered));
-  const index = Math.max(Math.min(was, 1), was - steps);
+  const lowest = Math.min(was, 1);
+  const index = Math.max(lowest, was - steps);
+  const dead = steps > was - lowest;
   const stage = PLANT_STAGES[index];
   const effective = index < was ? p.stageWaterings[stage] : watered;
-  const nextStage = PLANT_STAGES[index + 1] ?? null;
+  const nextStage = dead ? null : (PLANT_STAGES[index + 1] ?? null);
   return {
     stage,
     watered: effective,
     moist: !!lastWateredAt && !withered && hours < p.moistHours,
     thirsty: !withered && idleDays >= p.thirstyAfterDays,
     withered,
+    dead,
+    daysToDeath: Math.max(0, witherDays + (was - lowest + 1) * p.regressEveryDays - idleDays),
     idleDays,
     nextStage,
     toNext: nextStage ? p.stageWaterings[nextStage] - effective : null,
   };
 }
 
-// Số giọt nước nhận được sau một phiên học `minutes` phút (cộng giọt thưởng từ kỹ năng thú cưng)
-export function sessionWater(minutes, bonusDrops = 0) {
-  const w = config.plant.water;
-  return Math.min(w.maxPerSession, Math.floor(minutes / w.minutesPerDrop)) + bonusDrops;
-}
+// Số giọt nước nhận được sau một phiên học `minutes` phút; before: số phút đã học trong chuỗi trước phiên này
+export const sessionWater = (minutes, before = 0) =>
+  gained((m) => Math.floor(m / config.plant.water.minutesPerDrop), before, before + minutes);
 
 // Xu nhận khi thu hoạch cây có giá hạt `seedPrice`
 export function harvestCoins(seedPrice) {
@@ -371,4 +436,21 @@ export function topupProblem(topup, now, cfg = config.topup) {
   if (topup.status !== 'pending') return 'Giao dịch đã xử lý xong';
   if (now - topup.createdAt > cfg.expireMinutes * 60 * 1000) return 'Giao dịch đã quá hạn, hãy tạo giao dịch mới';
   return null;
+}
+
+// ---- Chợ nông sản ----
+
+// Khóa nông sản của một loại hạt: seed_rose -> crop_rose (hạt không theo quy ước tên thì null)
+export function cropKeyOf(seedKey, market = config.market) {
+  return seedKey?.startsWith('seed_') ? market.keyPrefix + seedKey.slice('seed_'.length) : null;
+}
+
+// Tình trạng chiến dịch quảng cáo cho trang quản trị, cùng điều kiện với CAMPAIGN_OPEN (coins.service.js):
+// paused (admin tắt) | scheduled (chưa tới ngày bắt đầu) | ended (đã qua ngày kết thúc) | full (đủ lượt xem) | running
+export function campaignState({ isActive, startsOn, endsOn, maxViews, views }, today = dateString()) {
+  if (!isActive) return 'paused';
+  if (startsOn && startsOn > today) return 'scheduled';
+  if (endsOn && endsOn < today) return 'ended';
+  if (maxViews != null && views >= maxViews) return 'full';
+  return 'running';
 }

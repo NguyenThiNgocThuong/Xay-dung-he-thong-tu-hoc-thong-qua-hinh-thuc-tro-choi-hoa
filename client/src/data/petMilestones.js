@@ -2,7 +2,14 @@
 // Server trả về cấp, tiến độ và mốc đã nhận; ở đây chỉ giữ biểu tượng và nhãn để hiển thị.
 export const HOURS_PER_LEVEL = 1;
 // Độ no (khớp pet.satietyLossPerDay, homeSatietyLossPerDay, homeSatietyFloor của gamification.config.js)
-export const SATIETY = { lossPerDay: 20, perSession: 10, hungryBelow: 30, homeLossPerDay: 10, homeFloor: 30 };
+export const SATIETY = { lossPerDay: 20, perMilestone: 10, hungryBelow: 30, homeLossPerDay: 10, homeFloor: 30 };
+// Bé mang theo đói thì thưởng phiên (XP, xu) giảm: khớp pet.hungerPenalty trong gamification.config.js
+export const HUNGER_PENALTY = [
+  { below: 30, rate: 0.5 },
+  { below: 50, rate: 0.75 },
+];
+export const hungerRate = (satiety) =>
+  satiety == null ? 1 : ([...HUNGER_PENALTY].sort((a, b) => a.below - b.below).find((t) => satiety < t.below)?.rate ?? 1);
 // Cấp tối thiểu của từng giai đoạn (khớp pet.stageMinLevel trong gamification.config.js)
 export const STAGE_MIN_LEVEL = { egg: 1, baby: 2, teen: 8, adult: 15 };
 
@@ -29,6 +36,15 @@ export const wardrobeGroupOf = (modelKey) => WARDROBE_GROUPS.find((g) => g.keys.
 export const SPECIES_FOOD = { food_carrot: 'bunny', food_bone: 'dog', food_seeds: 'hamster', food_fish: 'cat' };
 export const foodFits = (species, modelKey) => !SPECIES_FOOD[modelKey] || SPECIES_FOOD[modelKey] === species;
 
+// Bé còn non chỉ uống sữa, bé lớn hơn ăn được mọi món kể cả sữa (khớp pet.youngStages, pet.youngFood)
+const YOUNG_STAGES = ['egg', 'baby'];
+const YOUNG_FOOD = ['food_milk'];
+export const isYoung = (stage) => YOUNG_STAGES.includes(stage);
+export const isYoungFood = (modelKey) => YOUNG_FOOD.includes(modelKey);
+export const stageCanEat = (stage, modelKey) => !isYoung(stage) || isYoungFood(modelKey);
+// Cấp của bé bắt đầu ăn được mọi món
+export const GROWN_LEVEL = STAGE_MIN_LEVEL.teen;
+
 // Tên giai đoạn trưởng thành (pets.stage)
 export const STAGE_LABELS = { egg: 'Sơ sinh', baby: 'Bé con', teen: 'Thiếu niên', adult: 'Trưởng thành' };
 
@@ -39,7 +55,7 @@ export function perkText(perk) {
   if (!perk) return '';
   if (perk.type === 'xpBonus') return `+${perk.percent}% XP mỗi phiên học`;
   if (perk.type === 'coinBonus') return `+${perk.percent}% xu mỗi phiên học`;
-  if (perk.type === 'extraWater') return `+${perk.drops} giọt nước tưới mỗi phiên học`;
+  if (perk.type === 'extraWater') return `+${perk.drops} giọt nước tưới mỗi 25 phút học`;
   if (perk.type === 'petGrowthBonus') return `Thú cưng lớn nhanh hơn ${perk.percent}%`;
   return '';
 }

@@ -4,12 +4,13 @@ import * as shopApi from '../api/shop.api.js';
 import { errorMessage } from '../api/http.js';
 import { useAuth, useStats } from '../context/AuthContext.jsx';
 import ItemIcon from '../components/ItemIcon.jsx';
+import EarnCoins from '../components/EarnCoins.jsx';
 import { harvestCoins } from '../data/gardenRules.js';
-import { SPECIES_FOOD, speciesLook } from '../data/petMilestones.js';
+import { GROWN_LEVEL, SPECIES_FOOD, isYoungFood, speciesLook } from '../data/petMilestones.js';
 
 // Giao diện từng loại vật phẩm: màu nền khung trưng bày, viền khi rê chuột, nơi dùng sau khi mua
 const LOOK = {
-  food: { tint: 'from-berry-500/30 via-flame-500/10', ring: 'hover:border-flame-500', chip: 'bg-flame-500/20 text-flame-500', icon: '🍎', use: { text: 'Cho thú cưng ăn', to: '/pet' } },
+  food: { tint: 'from-berry-500/30 via-flame-500/10', ring: 'hover:border-flame-500', chip: 'bg-flame-500/20 text-flame-500', icon: '🍼', use: { text: 'Cho thú cưng ăn', to: '/pet' } },
   accessory: { tint: 'from-grape-500/30 via-grape-500/10', ring: 'hover:border-grape-500', chip: 'bg-grape-500/20 text-grape-500', icon: '🎀', use: { text: 'Đeo cho thú cưng', to: '/pet' } },
   seed: { tint: 'from-grass-500/30 via-grass-500/10', ring: 'hover:border-grass-500', chip: 'bg-grass-500/20 text-grass-500', icon: '🌱', use: { text: 'Gieo trong vườn', to: '/garden' } },
 };
@@ -22,9 +23,9 @@ const lookOf = (code) => LOOK[code] ?? { tint: 'from-sky-500/25 via-sky-500/10',
 function effectOf(item) {
   if (item.category.code === 'food' && SPECIES_FOOD[item.modelKey]) {
     const look = speciesLook(SPECIES_FOOD[item.modelKey]);
-    return `Riêng ${look.label} · +${item.effectValue} độ no`;
+    return `Riêng ${look.label}, từ cấp ${GROWN_LEVEL} · +${item.effectValue} độ no`;
   }
-  if (item.category.code === 'food') return item.effectValue ? `+${item.effectValue} độ no` : 'Cho thú cưng ăn';
+  if (item.category.code === 'food') return `${isYoungFood(item.modelKey) ? 'Mọi bé, kể cả bé còn non' : `Bé từ cấp ${GROWN_LEVEL}`} · +${item.effectValue} độ no`;
   if (item.category.code === 'seed') return `Ra hoa thu hoạch +${harvestCoins(item.price)} xu`;
   if (item.category.code === 'accessory') return 'Phụ kiện cho thú cưng';
   return item.category.name;
@@ -159,20 +160,18 @@ export default function ShopPage() {
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-black">Cửa hàng</h1>
-            <p className="mt-1 max-w-md font-semibold text-ink-200">Dùng xu kiếm được từ việc học để mua thức ăn, phụ kiện cho thú cưng, hạt giống. Đồ trang trí và phong cảnh mua ngay ở nút Trang trí của trang Thú cưng và Khu vườn.</p>
           </div>
           <div className="flex items-center gap-3 rounded-2xl border-2 border-gold-500/50 bg-ink-900/60 px-4 py-2.5">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wide text-ink-400">Xu của bạn</p>
               <p className="text-2xl font-black leading-none text-gold-500">{s.coins}</p>
             </div>
-            {/* xem quảng cáo / nạp xu (trang Thêm xu) */}
-            <Link to="/coins" className="btn btn-green !px-3 !py-2 text-xs">
-              + Thêm xu
-            </Link>
           </div>
         </div>
       </div>
+
+      {/* Xem quảng cáo nhận xu và nạp xu */}
+      <EarnCoins />
 
       {error && <p className="card p-4 font-bold text-berry-500">{error}</p>}
       {/* Thông báo mua hàng: hộp nổi cố định (thấy được dù đang cuộn tới đâu), tự ẩn sau vài giây */}
@@ -209,6 +208,7 @@ export default function ShopPage() {
 
       <div>
         <div className="space-y-4">
+          <h2 className="text-xl font-black">Vật phẩm</h2>
           {/* Tab loại vật phẩm kèm số lượng */}
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Loại vật phẩm">
             {tabs.map((t) => (

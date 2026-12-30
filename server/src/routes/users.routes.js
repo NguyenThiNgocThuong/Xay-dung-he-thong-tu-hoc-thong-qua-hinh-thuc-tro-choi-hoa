@@ -20,6 +20,7 @@ router.get('/me/settings', users.getSettings); // cài đặt Pomodoro (số ph�
 router.put('/me/settings', users.updateSettings); // ghi đè cài đặt
 router.get('/me/rewards', users.getRewards); // lịch sử phần thưởng (XP, xu)
 router.post('/me/demo/skip-day', users.demoSkipDay); // tài khoản demo: tua 1 ngày
+router.post('/me/demo/rewind-day', users.demoRewindDay); // tài khoản demo: tua về 1 ngày
 router.get('/me/inventory', getInventory); // kho đồ đã mua
 
 export default router;

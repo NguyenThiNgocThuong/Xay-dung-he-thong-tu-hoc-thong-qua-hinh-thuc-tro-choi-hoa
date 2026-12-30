@@ -271,7 +271,7 @@ export function createHamster() {
     const tint = new THREE.Color(MOOD_TINT[mood] ?? 0xffffff);
     M.fur.color.setHex(FUR_ROOT).multiply(tint);
     furLayers.forEach((m) => m.color.copy(tint));
-    tear.visible = mood === 'sad';
+    tear.visible = false; // khóc vẽ ở Pet.jsx (Tears, nước mắt cả hai mắt)
     blushes.forEach((b) => (b.material.opacity = mood === 'sad' ? 0.45 : 1));
   }
   // Tỉ lệ mặt/mắt/tai/lông theo giai đoạn (stageLook.js); hamster không có đuôi, mặt to lên thay cho đầu
@@ -436,5 +436,5 @@ export function createHamster() {
     else hop();
   };
 
-  return { root, head: face, update, setMood, setStage, hop, wave, give, play, dispose };
+  return { root, head: face, eyes, update, setMood, setStage, hop, wave, give, play, dispose };
 }

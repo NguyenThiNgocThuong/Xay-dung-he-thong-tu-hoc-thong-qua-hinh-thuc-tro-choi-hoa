@@ -1,6 +1,6 @@
 /**
  * TẬP TIN: routes/admin.routes.js – nhóm route quản trị, gắn tại /api/admin.
- * VAI TRÒ: vật phẩm và loại vật phẩm (admin.controller.js); tài khoản, quảng cáo, gói nạp/giao dịch nạp xu,
+ * VAI TRÒ: vật phẩm (admin.controller.js); tài khoản, quảng cáo, gói nạp/giao dịch nạp xu,
  *   quà sự kiện, thống kê hệ thống (adminSystem.controller.js).
  * HOẠT ĐỘNG: mọi route phải qua authenticate (có token) và requireRole('admin') (đúng vai trò admin),
  *   nếu không sẽ bị trả 401/403 trước khi tới controller.
@@ -8,26 +8,20 @@
 import { Router } from 'express';
 import * as admin from '../controllers/admin.controller.js';
 import * as sys from '../controllers/adminSystem.controller.js';
+import * as contact from '../controllers/contact.controller.js';
 import { authenticate, requireRole } from '../middlewares/auth.js';
 
 // Route quản trị: chỉ tài khoản vai trò admin
 const router = Router();
 router.use(authenticate, requireRole('admin'));
 
-// --- Vật phẩm cửa hàng ---
-router.get('/items', admin.listItems); // danh sách toàn bộ vật phẩm (kể cả đang ẩn)
-router.post('/items', admin.createItem); // thêm vật phẩm mới
-router.patch('/items/:id', admin.updateItem); // sửa một phần thông tin vật phẩm
-router.delete('/items/:id', admin.deleteItem); // xóa vật phẩm
-
-// --- Danh mục vật phẩm ---
-router.get('/categories', admin.listCategories);
-router.post('/categories', admin.createCategory);
-router.patch('/categories/:id', admin.updateCategory);
-router.delete('/categories/:id', admin.deleteCategory);
+// --- Vật phẩm: chỉ quản lý danh mục có sẵn (không thêm/xóa vì mô hình 3D nằm trong code) ---
+router.get('/items', admin.listItems);
+router.patch('/items/:id', admin.updateItem); // tên, mô tả, giá, độ no, mở/ngừng bán
 
 // --- Thống kê hệ thống ---
 router.get('/stats', sys.systemStats);
+router.get('/revenue', sys.revenueStats); // ?range=7d|30d|90d|12m: doanh thu nạp xu theo kỳ
 
 // --- Tài khoản ---
 router.get('/users', sys.listUsers);
@@ -39,6 +33,11 @@ router.get('/ads', sys.listAds);
 router.post('/ads', sys.createAd);
 router.patch('/ads/:id', sys.updateAd);
 router.delete('/ads/:id', sys.deleteAd); // đã có lượt xem thì chỉ tắt
+
+// --- Liên hệ thuê quảng cáo (gửi từ trang công khai /advertise) ---
+router.get('/ad-inquiries', contact.listInquiries);
+router.patch('/ad-inquiries/:id', contact.updateInquiry); // trạng thái, ghi chú
+router.post('/ad-inquiries/:id/reply', contact.replyInquiry); // gửi email trả lời đối tác { subject, body }
 
 // --- Nạp xu: gói nạp và giao dịch ---
 router.get('/coin-packages', sys.listPackages);

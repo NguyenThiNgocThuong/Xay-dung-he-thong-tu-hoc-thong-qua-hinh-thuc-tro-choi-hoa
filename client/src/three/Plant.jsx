@@ -6,7 +6,7 @@ import { PLOT_TOP } from './plots.jsx';
 // Cây trồng theo loại hạt (model_key trong bảng items), dựng chân thật bằng flora.js (thân cành, lá, hoa thật, lắc theo gió).
 // 5 giai đoạn: seed | sprout | young | mature | bloom, mỗi giai đoạn một hình dạng riêng (flora.js nhận `stage`):
 //   sprout = cây mầm (lá mầm, vỏ hạt/củ), young = cây non chỉ có lá, mature = cây đủ lá có nụ (chưa nở), bloom = ra hoa.
-// Cây héo ngả màu nâu khô và nghiêng.
+// Cây héo ngả màu nâu khô và nghiêng; cây chết chỉ còn cành khô (DeadPlant).
 // Cây đứng trên mặt luống đất (PLOT_TOP); luống và màu đất theo độ ẩm vẽ ở plots.jsx.
 // Mô hình từng giai đoạn đã dựng đúng cỡ (mầm nhỏ, cây non thấp hơn); thu phóng thêm chút để cây lớn dần rõ hơn
 const STAGE_SCALE = { seed: 0, sprout: 1.7, young: 0.85, mature: 0.95, bloom: 1 };
@@ -60,13 +60,34 @@ export function bloomModel(kind) {
 // Hoa hướng dương luôn quay mặt về phía trước; các cây khác xoay ngẫu nhiên (cố định theo ô) cho đỡ giống nhau
 const FACE_FRONT = new Set(['seed_sunflower']);
 
-export default function Plant({ kind, stage = 'seed', withered = false, position = [0, 0, 0] }) {
+// Cây chết: thân khô gãy với vài cành trụi, dùng chung cho mọi loại hạt
+const TWIGS = [
+  { p: [0, 0.2, 0], r: [0.08, 0, 0.14], h: 0.42, w: 0.032 },
+  { p: [0.07, 0.36, 0], r: [0, 0, -0.85], h: 0.24, w: 0.018 },
+  { p: [-0.1, 0.32, 0.03], r: [0.3, 0, 0.95], h: 0.2, w: 0.016 },
+  { p: [0.2, 0.03, 0.14], r: [0, 0.6, 1.5], h: 0.24, w: 0.018 },
+];
+function DeadPlant({ position, turn }) {
+  return (
+    <group position={position} rotation={[0, turn, 0]} scale={1.35}>
+      {TWIGS.map((t, i) => (
+        <mesh key={i} position={t.p} rotation={t.r} castShadow>
+          <cylinderGeometry args={[t.w * 0.45, t.w, t.h, 7]} />
+          <meshStandardMaterial color="#6f6257" roughness={1} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+export default function Plant({ kind, stage = 'seed', withered = false, dead = false, position = [0, 0, 0] }) {
   const stageK = FIXED_SIZE.has(kind) && stage !== 'seed' ? 1 : (STAGE_SCALE[stage] ?? 0);
   const scale = stageK * (SIZE[kind] ?? DEFAULT_SIZE);
   const top = position[1] - 0.05 + PLOT_TOP; // slotToPosition trả y = 0.05
   const make = MODELS[kind] ?? MODELS.seed_sunflower;
-  const model = useMemo(() => (scale === 0 ? null : make(withered, stage)), [make, withered, stage, scale === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const model = useMemo(() => (scale === 0 || dead ? null : make(withered, stage)), [make, withered, stage, scale === 0, dead]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (dead) return <DeadPlant position={[position[0], top, position[2]]} turn={hash(position[0] * 7.3 + position[2] * 3.1) * Math.PI * 2} />;
   if (!model) {
     // Hạt giống: ụ đất nhỏ vừa lấp hạt giữa luống
     return (

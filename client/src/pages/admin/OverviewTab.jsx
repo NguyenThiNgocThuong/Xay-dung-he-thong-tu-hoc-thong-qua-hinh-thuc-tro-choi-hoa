@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import { adminTabPath } from '../../data/adminTabs.js';
 import * as adminApi from '../../api/admin.api.js';
 import { errorMessage } from '../../api/http.js';
 import { fmt, TH, vnd } from './ui.js';
@@ -13,13 +15,23 @@ const METRICS = [
   { key: 'revenue', label: 'Doanh thu nạp xu', unit: 'đ', money: true },
 ];
 
-function Tile({ label, value, hint, tone = '' }) {
-  return (
-    <div className="rounded-2xl border-2 border-ink-700 bg-ink-900/40 p-3">
+// to: ô bấm được, mở tab chi tiết (ô Doanh thu mở tab Doanh thu)
+function Tile({ label, value, hint, tone = '', to }) {
+  const body = (
+    <>
       <p className="text-[11px] font-extrabold uppercase tracking-wide text-ink-400">{label}</p>
       <p className={`text-2xl font-black ${tone}`}>{value}</p>
       {hint && <p className="text-xs font-semibold text-ink-400">{hint}</p>}
-    </div>
+      {to && <p className="mt-1 text-xs font-extrabold text-sky-500">Xem thống kê doanh thu</p>}
+    </>
+  );
+  const cls = 'rounded-2xl border-2 border-ink-700 bg-ink-900/40 p-3';
+  return to ? (
+    <Link to={to} className={`${cls} block transition hover:border-gold-500`}>
+      {body}
+    </Link>
+  ) : (
+    <div className={cls}>{body}</div>
   );
 }
 
@@ -115,7 +127,7 @@ export default function OverviewTab() {
         <Tile label="Người học" value={fmt(t.users)} hint={`${t.locked} bị khóa · ${t.pending} chưa xác minh`} />
         <Tile label="Hoạt động 7 ngày" value={fmt(t.active7d)} hint={`${t.newUsers7d} tài khoản mới trong 7 ngày`} />
         <Tile label="Tổng giờ học" value={fmt(Math.round(t.minutes / 60))} hint={`${fmt(t.sessions)} phiên hoàn thành`} />
-        <Tile label="Doanh thu nạp xu" value={vnd(t.revenue)} hint={`${t.topupsPending} giao dịch đang chờ · giả lập`} tone="text-gold-500" />
+        <Tile label="Doanh thu nạp xu" value={vnd(t.revenue)} hint={`${t.topupsPending} giao dịch đang chờ · giả lập`} tone="text-gold-500" to={adminTabPath('revenue')} />
       </div>
 
       <div className="card p-4">

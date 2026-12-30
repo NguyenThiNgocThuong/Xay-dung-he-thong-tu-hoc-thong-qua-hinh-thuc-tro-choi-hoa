@@ -69,6 +69,13 @@
 }
 
 @layer components {
+  /* Bảng thống kê ở Trang chủ: đổi tông ink (xanh rêu) sang tông tím của Trang chủ, cả hai chế độ sáng/tối */
+  #thong-ke {
+    --color-ink-900: var(--color-paper);
+    --color-ink-800: var(--color-plum);
+    --color-ink-700: var(--color-paper-line);
+  }
+
   .card {
     background-color: var(--color-ink-800);
     border: 2px solid var(--color-ink-700);
@@ -127,7 +134,16 @@
   --studio-rain: #8fb3ff;
   background: var(--studio-night);
   color: var(--studio-ink);
+  /* Phòng học luôn tối dù trang đang ở giao diện sáng: báo trình duyệt vẽ ô chọn, thanh cuộn... kiểu tối */
+  color-scheme: dark;
 }
+/* Danh sách thả xuống của <select> do trình duyệt vẽ: gán màu rõ ràng để chữ sáng không nằm trên nền sáng */
+.studio option,
+.studio optgroup {
+  background-color: #1d2033;
+  color: var(--studio-ink);
+}
+
 .studio-panel {
   background: var(--studio-glass);
   -webkit-backdrop-filter: blur(14px) saturate(1.2);

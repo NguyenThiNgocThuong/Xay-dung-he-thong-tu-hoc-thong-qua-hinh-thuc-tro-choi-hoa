@@ -13,12 +13,12 @@ const router = Router();
 // --- Route công khai ---
 router.post('/register', auth.register); // tạo tài khoản mới { email, password, displayName } + gửi mail xác minh
 router.post('/login', auth.login); // đăng nhập { email, password } -> trả token JWT
-router.post('/verify-email', auth.verifyEmail); // xác minh email { token } gửi qua mail
 router.post('/forgot-password', auth.forgotPassword); // gửi mail chứa mã đặt lại mật khẩu
 router.post('/reset-password', auth.resetPassword); // đặt mật khẩu mới { token, password }
 
 // --- Route cần đăng nhập ---
-router.post('/resend-verification', authenticate, auth.resendVerification); // gửi lại mail xác minh
+router.post('/verify-email', authenticate, auth.verifyEmail); // xác minh email { code }: mã 6 chữ số gửi qua mail
+router.post('/resend-verification', authenticate, auth.resendVerification); // gửi lại mail chứa mã xác minh
 router.post('/change-password', authenticate, auth.changePassword); // đổi mật khẩu { currentPassword, newPassword }
 
 export default router;

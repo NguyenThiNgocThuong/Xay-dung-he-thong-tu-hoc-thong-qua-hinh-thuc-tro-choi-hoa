@@ -13,6 +13,7 @@ router.post('/ads/:id/start', coins.startAd);
 router.post('/ads/views/:id/complete', coins.completeAd);
 router.post('/topups', coins.createTopup);
 router.post('/topups/:id/confirm', coins.confirmTopup);
+router.post('/topups/:id/sync', coins.syncTopup); // giao dịch MoMo/ZaloPay: hỏi cổng thanh toán
 router.post('/topups/:id/cancel', coins.cancelTopup);
 
 export default router;

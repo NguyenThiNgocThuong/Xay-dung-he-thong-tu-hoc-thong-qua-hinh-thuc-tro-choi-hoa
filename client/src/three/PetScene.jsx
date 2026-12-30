@@ -1052,7 +1052,7 @@ export default function PetScene({ pet, view = null, still = false, stay = false
       {/* Tông ánh sáng riêng của phong cảnh (ấm mùa thu, lạnh mùa đông...) cộng thêm vào bộ đèn ban ngày */}
       <ambientLight color={look.tint.color} intensity={look.tint.intensity} />
 
-      <Pet species={pet.species} stage={pet.stage} mood={pet.mood} accessories={pet.accessories ?? []} eating={pet.eating ?? null} excited={pet.excited} play={pet.play} position={[0, 0.05, 3.1]} wander={still ? null : PET_AREA} stay={stay} blobShadow trackRef={trackRef} />
+      <Pet species={pet.species} stage={pet.stage} mood={pet.mood} hungry={pet.hungry} accessories={pet.accessories ?? []} eating={pet.eating ?? null} excited={pet.excited} play={pet.play} react={pet.react ?? null} onTouch={pet.onTouch} position={[0, 0.05, 3.1]} wander={still ? null : PET_AREA} stay={stay} blobShadow trackRef={trackRef} />
 
       <OrbitControls
         ref={controls}

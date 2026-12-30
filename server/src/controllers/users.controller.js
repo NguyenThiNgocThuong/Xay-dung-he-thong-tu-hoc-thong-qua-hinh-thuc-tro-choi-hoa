@@ -5,8 +5,8 @@
 import pool, { withTransaction } from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
 import { validate } from '../utils/validate.js';
-import { getProfile, skipDemoDay, toSettings } from '../services/user.service.js';
-import { timeScaleFor } from '../utils/rules.js';
+import { getProfile, rewindDemoDay, skipDemoDay, toSettings } from '../services/user.service.js';
+import { breaksFor, timeScaleFor } from '../utils/rules.js';
 
 // GET /api/users/me
 export async function getMe(req, res) {
@@ -39,16 +39,17 @@ export async function getSettings(req, res) {
   res.json({ settings: toSettings(rows[0]) });
 }
 
-// PUT /api/users/me/settings
+// PUT /api/users/me/settings { focusMinutes?, soundEnabled? } - giờ nghỉ do hệ thống tính từ số phút học, không nhận từ client
 export async function updateSettings(req, res) {
   const data = validate(req.body, {
     focusMinutes: { type: 'int', label: 'Số phút học', min: 5, max: 120 },
-    shortBreakMinutes: { type: 'int', label: 'Số phút nghỉ ngắn', min: 1, max: 30 },
-    longBreakMinutes: { type: 'int', label: 'Số phút nghỉ dài', min: 5, max: 60 },
-    sessionsBeforeLongBreak: { type: 'int', label: 'Số phiên trước nghỉ dài', min: 2, max: 10 },
     soundEnabled: { type: 'bool', label: 'Âm thanh' },
   });
 
+  if (data.focusMinutes) {
+    const breaks = breaksFor(data.focusMinutes);
+    Object.assign(data, { shortBreakMinutes: breaks.short, longBreakMinutes: breaks.long, sessionsBeforeLongBreak: breaks.sessionsBeforeLong });
+  }
   const columns = {
     focusMinutes: 'focus_minutes',
     shortBreakMinutes: 'short_break_minutes',
@@ -90,5 +91,12 @@ export async function getRewards(req, res) {
 export async function demoSkipDay(req, res) {
   if (timeScaleFor(req.user.email) === 1) throw new ApiError(403, 'Chỉ tài khoản demo mới tua thời gian được');
   await withTransaction((conn) => skipDemoDay(conn, req.user.id));
+  res.json({ user: await getProfile(req.user.id) });
+}
+
+// POST /api/users/me/demo/rewind-day - tài khoản demo: tua về 1 ngày (lấy lại trạng thái cây, thú cưng để kiểm thử)
+export async function demoRewindDay(req, res) {
+  if (timeScaleFor(req.user.email) === 1) throw new ApiError(403, 'Chỉ tài khoản demo mới tua thời gian được');
+  await withTransaction((conn) => rewindDemoDay(conn, req.user.id));
   res.json({ user: await getProfile(req.user.id) });
 }

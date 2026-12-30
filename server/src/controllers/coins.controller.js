@@ -1,6 +1,6 @@
 /**
  * TẬP TIN: controllers/coins.controller.js – API "Thêm xu" cho người học (/api/coins, Đợt 4).
- * VAI TRÒ: xem quảng cáo nhận xu và nạp xu (thanh toán giả lập). Luật ở services/coins.service.js.
+ * VAI TRÒ: xem quảng cáo nhận xu và nạp xu (giả lập hoặc sandbox MoMo/ZaloPay). Luật ở services/coins.service.js.
  */
 import { withTransaction } from '../config/db.js';
 import { parseId, validate } from '../utils/validate.js';
@@ -25,10 +25,24 @@ export async function completeAd(req, res) {
   res.json({ ...result, user: await getProfile(req.user.id) });
 }
 
-// POST /api/coins/topups { packageId } - tạo giao dịch nạp xu (chờ thanh toán giả lập)
+// POST /api/coins/topups { packageId, method? } - tạo giao dịch nạp xu; method 'momo'/'zalopay' trả kèm payUrl để chuyển sang cổng
 export async function createTopup(req, res) {
-  const { packageId } = validate(req.body, { packageId: { type: 'int', label: 'Gói nạp', required: true, min: 1 } });
-  res.status(201).json({ topup: await withTransaction((conn) => coins.createTopup(conn, req.user.id, packageId)) });
+  const { packageId, method } = validate(req.body, {
+    packageId: { type: 'int', label: 'Gói nạp', required: true, min: 1 },
+    method: { type: 'enum', label: 'Cách thanh toán', values: ['demo', 'momo', 'zalopay'] },
+  });
+  const topup =
+    method && method !== 'demo'
+      ? await coins.startGatewayTopup(req.user.id, packageId, method)
+      : await withTransaction((conn) => coins.createTopup(conn, req.user.id, packageId));
+  res.status(201).json({ topup });
+}
+
+// POST /api/coins/topups/:id/sync - hỏi cổng thanh toán xem giao dịch đã thanh toán chưa, đã trả thì cộng xu
+export async function syncTopup(req, res) {
+  const id = parseId(req.params.id);
+  const result = await coins.syncGatewayTopup(req.user.id, id);
+  res.json({ ...result, user: await getProfile(req.user.id) });
 }
 
 // POST /api/coins/topups/:id/confirm - giả lập thanh toán thành công

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import PetScene, { YARD_THEMES } from '../three/PetScene.jsx';
 import { LANDMARKS } from '../three/yardLandmarks.jsx';
-import { STAGE_MIN_LEVEL, PET_MILESTONES, RARITY, SATIETY, SPECIES_FOOD, foodFits, HOURS_PER_LEVEL, STAGE_LABELS, WARDROBE_GROUPS, perkText, playsFor, speciesLook, wardrobeGroupOf } from '../data/petMilestones.js';
+import { STAGE_MIN_LEVEL, PET_MILESTONES, RARITY, SATIETY, SPECIES_FOOD, GROWN_LEVEL, foodFits, isYoung, isYoungFood, stageCanEat, HOURS_PER_LEVEL, STAGE_LABELS, WARDROBE_GROUPS, perkText, playsFor, speciesLook, wardrobeGroupOf } from '../data/petMilestones.js';
 import ItemIcon from '../components/ItemIcon.jsx';
 import { iconImage } from '../data/itemIcons.js';
 import * as petApi from '../api/pet.api.js';
@@ -13,6 +13,8 @@ import RulesButton from '../components/RulesButton.jsx';
 import { PET_RULES } from '../data/gameRules.js';
 import LevelPopover from '../components/LevelPopover.jsx';
 import { EAT_SECONDS } from '../three/Pet.jsx';
+import { REACTIONS } from '../three/petReactions.js';
+import { byCheerRank, listenCheers, takeCheers } from '../data/petCheer.js';
 
 const MOODS = [
   { value: 'happy', label: 'Vui vẻ', icon: '😊' },
@@ -691,13 +693,13 @@ function DecorTray({ decor, items, spot, busy, coins, previewYard, onTheme, onPr
 // Khay thức ăn trong kho (bấm để cho ăn)
 // Khay Cho ăn: bảng bên phải cảnh (giống Tủ đồ). Hàng chọn bé (bé đang mang theo và các bé ở nhà); thanh độ no của
 // bé được chọn; ⭐ món khoái khẩu của bé đó; đồ ăn chung; món riêng của bé khác thu gọn ở cuối (mờ, không cho ăn được).
-function FoodTile({ it, fits, favorite, busy, onFeed, owner }) {
+function FoodTile({ it, fits, favorite, busy, onFeed, blocked }) {
   return (
     <button
       type="button"
       disabled={busy || !fits}
       onClick={() => onFeed(it)}
-      title={fits ? `Cho ăn ${it.name} (+${it.effectValue} độ no)` : `Món riêng của ${owner?.label}, bé này không ăn được`}
+      title={fits ? `Cho ăn ${it.name} (+${it.effectValue} độ no)` : blocked.title}
       className={`relative flex flex-col items-center gap-1 rounded-2xl border-2 p-1.5 text-center transition active:translate-y-0.5 ${
         favorite
           ? 'border-gold-500 bg-[#fff6d6] hover:bg-[#ffefb8]'
@@ -708,7 +710,7 @@ function FoodTile({ it, fits, favorite, busy, onFeed, owner }) {
     >
       <ItemIcon modelKey={it.modelKey} category="food" className="h-11 w-11" emojiClass="text-3xl" />
       <span className="line-clamp-2 text-[10px] font-extrabold leading-tight">{it.name}</span>
-      <span className="text-[10px] font-black text-[#e0567f]">{fits ? `+${it.effectValue} no` : `riêng ${owner?.icon ?? ''}`}</span>
+      <span className="text-[10px] font-black text-[#e0567f]">{fits ? `+${it.effectValue} no` : blocked.short}</span>
       <span className="absolute right-1 top-1 rounded-full bg-[#6b3a52] px-1.5 text-[9px] font-black text-white">×{it.quantity}</span>
       {favorite && <span className="absolute left-1 top-1 text-xs">⭐</span>}
     </button>
@@ -719,17 +721,23 @@ function FoodTray({ items, targets, busy, onFeed, onClose }) {
   const [targetId, setTargetId] = useState(targets[0].id);
   const pet = targets.find((t) => t.id === targetId) ?? targets[0];
   const list = items ?? [];
-  const favorites = list.filter((it) => SPECIES_FOOD[it.modelKey] === pet.species);
-  const common = list.filter((it) => !SPECIES_FOOD[it.modelKey]);
+  // Bé còn non chỉ uống sữa: mọi món khác gom vào nhóm "chờ bé lớn"
+  const young = isYoung(pet.stage);
+  const edible = list.filter((it) => stageCanEat(pet.stage, it.modelKey));
+  const later = list.filter((it) => !stageCanEat(pet.stage, it.modelKey) && foodFits(pet.species, it.modelKey));
+  const favorites = edible.filter((it) => SPECIES_FOOD[it.modelKey] === pet.species);
+  const common = edible.filter((it) => !SPECIES_FOOD[it.modelKey]);
   const others = list.filter((it) => !foodFits(pet.species, it.modelKey));
   const look = speciesLook(pet.species);
   const full = pet.satiety >= pet.maxSatiety;
   const grid = (arr) => (
     <div className="grid grid-cols-3 gap-2">
       {arr.map((it) => {
-        const fits = foodFits(pet.species, it.modelKey);
+        const owner = foodFits(pet.species, it.modelKey) ? null : speciesLook(SPECIES_FOOD[it.modelKey]);
+        const fits = !owner && stageCanEat(pet.stage, it.modelKey);
+        const blocked = owner ? { title: `Món riêng của ${owner.label}, bé này không ăn được`, short: `riêng ${owner.icon}` } : { title: `Bé còn non, từ cấp ${GROWN_LEVEL} mới ăn được`, short: `cấp ${GROWN_LEVEL}+` };
         return (
-          <FoodTile key={it.id} it={it} fits={fits} favorite={fits && !!SPECIES_FOOD[it.modelKey]} busy={busy} onFeed={(item) => onFeed(item, pet)} owner={SPECIES_FOOD[it.modelKey] && speciesLook(SPECIES_FOOD[it.modelKey])} />
+          <FoodTile key={it.id} it={it} fits={fits} favorite={fits && !!SPECIES_FOOD[it.modelKey]} busy={busy} onFeed={(item) => onFeed(item, pet)} blocked={blocked} />
         );
       })}
     </div>
@@ -790,6 +798,12 @@ function FoodTray({ items, targets, busy, onFeed, onClose }) {
           </p>
         ) : (
           <>
+            {young && (
+              <p className="mb-2 rounded-xl bg-[#e6f5ff] px-2 py-1.5 text-[11px] font-extrabold text-[#2f6f96]">
+                🍼 {pet.name} còn non nên chỉ uống được sữa, từ cấp {GROWN_LEVEL} mới ăn được món khác.
+                {common.length === 0 && ' Bạn chưa có sữa, ghé cửa hàng mua nhé.'}
+              </p>
+            )}
             {favorites.length > 0 && (
               <>
                 {head(`⭐ Món khoái khẩu của ${look.label}`)}
@@ -798,8 +812,14 @@ function FoodTray({ items, targets, busy, onFeed, onClose }) {
             )}
             {common.length > 0 && (
               <>
-                {head('Đồ ăn chung')}
+                {head(young ? 'Sữa cho bé' : 'Đồ ăn chung')}
                 {grid(common)}
+              </>
+            )}
+            {later.length > 0 && (
+              <>
+                {head('Để dành khi bé lớn')}
+                {grid(later)}
               </>
             )}
             {others.length > 0 && (
@@ -865,6 +885,37 @@ export default function PetPage() {
     });
   const playTimer = useRef(null);
   const [focus, setFocus] = useState(false); // Nhìn gần bé: camera bám theo bé, zoom sát được
+  // Bé ăn mừng thành tích (của trang khác cất lại chờ, hoặc vừa xảy ra): lần lượt từng thành tích, mỗi cái một màn diễn
+  const [cheerShow, setCheerShow] = useState(null); // { kind, text, n }
+  const cheerQueue = useRef([]);
+  const cheerTimer = useRef(null);
+  const nextCheer = () => {
+    const c = cheerQueue.current.shift();
+    if (!c) {
+      cheerTimer.current = null;
+      setCheerShow(null);
+      return;
+    }
+    setCheerShow((cur) => ({ ...c, n: (cur?.n ?? 0) + 1 }));
+    cheerTimer.current = setTimeout(nextCheer, (REACTIONS[c.kind]?.dur ?? 2.5) * 1000 + 1800);
+  };
+  const enqueueCheers = (items) => {
+    // nhiều thành tích cùng loại thì chỉ diễn một lần (vd lên liền hai cấp), thành tích lớn diễn trước, tối đa 4 màn
+    const seen = new Set();
+    const list = [...cheerQueue.current, ...items]
+      .sort(byCheerRank)
+      .filter((c) => !seen.has(c.text) && seen.add(c.text));
+    cheerQueue.current = list.slice(0, 4);
+    if (!cheerTimer.current) nextCheer();
+  };
+  useEffect(() => () => clearTimeout(cheerTimer.current), []);
+  useEffect(() => {
+    if (!pet?.id) return undefined;
+    const waiting = takeCheers();
+    if (waiting.length) enqueueCheers(waiting);
+    return listenCheers(enqueueCheers);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pet?.id]);
 
   useEffect(() => {
     petApi.getPet().then(setPet).catch((err) => setError(errorMessage(err)));
@@ -1024,12 +1075,12 @@ export default function PetPage() {
       setPet(res.pet);
       // bé ở nhà không có trong cảnh: chỉ báo bằng thông báo, không chạy hoạt ảnh ăn
       if (!target.carried) {
-        setNotice(`Đã cho ${target.name} ăn ${item.name} (+${res.gained} độ no)`);
+        setNotice(`Đã cho ${target.name} ${isYoungFood(item.modelKey) ? 'uống' : 'ăn'} ${item.name} (+${res.gained} độ no)`);
         await loadTray('food');
         return;
       }
       // hoạt ảnh ăn trong cảnh + thẻ "đang ăn" trên màn hình; ăn xong mới báo số độ no tăng
-      setEating((cur) => ({ key: item.modelKey, name: item.name, gained: res.gained, n: (cur?.n ?? 0) + 1, done: false }));
+      setEating((cur) => ({ key: item.modelKey, name: item.name, drink: isYoungFood(item.modelKey), gained: res.gained, n: (cur?.n ?? 0) + 1, done: false }));
       clearTimeout(eatTimer.current);
       eatTimer.current = setTimeout(() => {
         setEating((cur) => cur && { ...cur, done: true });
@@ -1110,13 +1161,23 @@ export default function PetPage() {
   const previewAcc = wornKeys.filter((k) => !previewInfo?.unfitAccessories?.includes(k));
   const scenePet = previewInfo
     ? { species: preview, stage: shownStage, mood: 'happy', accessories: previewAcc, excited, play }
-    : { species: pet.species, stage: pet.stage, mood: pet.mood, accessories: wornKeys, excited, play, eating: eating && !eating.done ? eating : null };
+    : {
+        species: pet.species,
+        stage: pet.stage,
+        mood: cheerShow ? 'happy' : pet.mood,
+        hungry: pet.satiety < SATIETY.hungryBelow, // buồn mà đói thì vẫn hiện món bé thèm
+        accessories: wornKeys,
+        excited,
+        play,
+        eating: eating && !eating.done ? eating : null,
+        react: cheerShow && { kind: cheerShow.kind, n: cheerShow.n },
+      };
   // Các bé cho ăn được trong khay: bé đang mang theo trước, rồi các bé ở nhà
   const feedTargets = [
-    { id: pet.id, species: pet.species, name: pet.name, satiety: pet.satiety, maxSatiety: pet.maxSatiety, carried: true },
+    { id: pet.id, species: pet.species, stage: pet.stage, name: pet.name, satiety: pet.satiety, maxSatiety: pet.maxSatiety, carried: true },
     ...pet.collection
       .filter((c) => c.pet && !c.carried)
-      .map((c) => ({ id: c.pet.id, species: c.id, name: c.pet.name, satiety: c.pet.satiety, maxSatiety: pet.maxSatiety, carried: false })),
+      .map((c) => ({ id: c.pet.id, species: c.id, stage: c.pet.stage, name: c.pet.name, satiety: c.pet.satiety, maxSatiety: pet.maxSatiety, carried: false })),
   ];
 
   return (
@@ -1180,7 +1241,6 @@ export default function PetPage() {
               title={walk ? 'Bé đang tự đi dạo, bấm để bé đứng yên' : 'Bé đang đứng yên, bấm để bé đi dạo quanh sân'}
               className={`${GLASS} pointer-events-auto flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold`}
             >
-              <span className="text-base">{walk ? '🐾' : '📍'}</span>
               {walk ? 'Đang đi dạo' : 'Đứng yên'}
             </button>
             <button
@@ -1190,7 +1250,6 @@ export default function PetPage() {
               title={focus ? 'Về toàn cảnh sân' : 'Camera lại gần và đi theo bé (kéo để xoay, cuộn để zoom)'}
               className={`${GLASS} pointer-events-auto flex items-center gap-1.5 px-3 py-2 text-xs font-extrabold ${focus ? '!bg-[#ffd9e6]' : ''}`}
             >
-              <span className="text-base">{focus ? '🏡' : '🔍'}</span>
               {focus ? 'Toàn cảnh' : 'Nhìn gần bé'}
             </button>
 
@@ -1285,12 +1344,37 @@ export default function PetPage() {
                   <ItemIcon modelKey={eating.key} category="food" className="h-9 w-9" emojiClass="text-2xl" />
                 </span>
                 <div>
-                  <p className="text-sm font-black">{eating.done ? `😋 Ngon quá! +${eating.gained} độ no` : `😋 ${pet.name} đang ăn`}</p>
-                  <p className="text-[11px] font-bold text-[#a8607f]">{eating.done ? `${pet.name} đã ăn hết ${eating.name}` : eating.name}</p>
+                  <p className="text-sm font-black">{eating.done ? `😋 Ngon quá! +${eating.gained} độ no` : `😋 ${pet.name} đang ${eating.drink ? 'uống' : 'ăn'}`}</p>
+                  <p className="text-[11px] font-bold text-[#a8607f]">{eating.done ? `${pet.name} đã ${eating.drink ? 'uống' : 'ăn'} hết ${eating.name}` : eating.name}</p>
                 </div>
                 {!eating.done && (
                   <span key={eating.n} className="absolute bottom-0 left-0 h-1 w-full origin-left bg-[#ff8fb3]" style={{ animation: `reward-timer ${EAT_SECONDS}s linear reverse forwards` }} aria-hidden="true" />
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* Bé ăn mừng thành tích: thẻ nổi giữa phía trên cảnh (nhường chỗ cho thẻ đang ăn) */}
+          {cheerShow && !eating && !refused && (
+            <div className="absolute inset-x-0 top-16 z-[2] flex justify-center px-3">
+              <div role="status" className={`${GLASS} relative flex max-w-md items-center gap-2 overflow-hidden !rounded-2xl py-1.5 pl-1.5 pr-3`}>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#ffd9e6] text-2xl">🎉</span>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wide text-[#a8607f]">{pet.name} ăn mừng cùng bạn</p>
+                  <p className="text-sm font-black">{cheerShow.text.replaceAll('{name}', pet.name)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearTimeout(cheerTimer.current);
+                    nextCheer();
+                  }}
+                  aria-label="Bỏ qua"
+                  className="pointer-events-auto ml-1 shrink-0 rounded-full px-1.5 text-sm font-black text-[#a8607f]"
+                >
+                  ✕
+                </button>
+                <span key={cheerShow.n} className="absolute bottom-0 left-0 h-1 w-full origin-left bg-[#ff8fb3]" style={{ animation: `reward-timer ${(REACTIONS[cheerShow.kind]?.dur ?? 2.5) + 1.8}s linear forwards` }} aria-hidden="true" />
               </div>
             </div>
           )}

@@ -5,6 +5,15 @@ import { fmt, INPUT, LABEL, MINI, TH, useRunner } from './ui.js';
 
 // Tab Quảng cáo: chiến dịch của đối tác (video, xu mỗi lượt, ngày chạy, giới hạn lượt) và hiệu quả từng chiến dịch
 
+// Tình trạng chiến dịch do server tính (campaignState trong rules.js, cùng điều kiện người học được xem)
+const STATE = {
+  running: { text: 'Đang chạy', cls: 'border-grass-500 text-grass-500' },
+  scheduled: { text: 'Sắp chạy', cls: 'border-sky-500 text-sky-500' },
+  full: { text: 'Đã đủ lượt', cls: 'border-gold-500 text-gold-500' },
+  ended: { text: 'Đã kết thúc', cls: 'border-ink-600 text-ink-400' },
+  paused: { text: 'Tạm dừng', cls: 'border-ink-600 text-ink-400' },
+};
+
 const EMPTY = { partner: '', title: '', videoUrl: '', durationSeconds: '', coinsPerView: '5', maxViews: '', startsOn: '', endsOn: '', isActive: true };
 
 function AdForm({ initial, busy, onSubmit, onCancel }) {
@@ -170,7 +179,7 @@ export default function AdsTab({ notify }) {
           </thead>
           <tbody className="divide-y-2 divide-ink-700">
             {(data?.ads ?? []).map((a) => (
-              <tr key={a.id} className={a.isActive ? '' : 'opacity-60'}>
+              <tr key={a.id} className={a.state === 'running' || a.state === 'scheduled' ? '' : 'opacity-60'}>
                 <td className="py-2">
                   <p className="font-extrabold">{a.title}</p>
                   <p className="text-xs font-semibold text-ink-400">
@@ -189,16 +198,19 @@ export default function AdsTab({ notify }) {
                   {a.startsOn ? formatDate(a.startsOn) : 'Ngay'} → {a.endsOn ? formatDate(a.endsOn) : 'không hạn'}
                 </td>
                 <td className="pl-3">
+                  <span className={`inline-block whitespace-nowrap rounded-lg border-2 px-2 py-0.5 text-xs font-extrabold ${STATE[a.state]?.cls ?? ''}`}>
+                    {STATE[a.state]?.text ?? a.state}
+                  </span>
+                </td>
+                <td className="whitespace-nowrap text-right">
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => run(() => adminApi.updateAd(a.id, { isActive: !a.isActive }), a.isActive ? `Đã tạm dừng "${a.title}"` : `Đã chạy lại "${a.title}"`, load)}
-                    className={`${MINI} ${a.isActive ? '!border-grass-500 !text-grass-500' : ''}`}
+                    className={MINI}
                   >
-                    {a.isActive ? 'Đang chạy' : 'Tạm dừng'}
-                  </button>
-                </td>
-                <td className="whitespace-nowrap text-right">
+                    {a.isActive ? 'Tạm dừng' : 'Chạy lại'}
+                  </button>{' '}
                   <button type="button" onClick={() => setEditing(a)} className={MINI}>
                     Sửa
                   </button>{' '}

@@ -3,7 +3,7 @@ import { decorCells } from '../data/gardenDecor.js';
 import '../index.css';
 import GardenScene, { getUsableSlots } from '../three/GardenScene.jsx';
 import PetScene from '../three/PetScene.jsx';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import DatePicker from '../components/DatePicker.jsx';
 import { sizeForLevel } from '../data/gardenExpansion.js';
 import { ZONES, isZoneUnlocked } from '../data/gardenZones.js';
@@ -42,7 +42,7 @@ if (q.has('stages')) {
 const decorTaken = new Set(decors.flatMap((d) => decorCells(d.modelKey, d.x, d.y).map(([x, y]) => `${x}-${y}`)));
 getUsableSlots(sizeForLevel(level)).forEach(([x, y], i) => {
   if ((x + y) % 2 || q.has('stages') || decorTaken.has(`${x}-${y}`)) return;
-  plants.push({ id: id++, zone: 'main', kind: KINDS[i % KINDS.length], stage: STAGES[(i * 7) % STAGES.length], withered: i % 23 === 0, moist: i % 3 === 0, thirsty: i % 3 === 1 && i % 23 !== 0, x, y });
+  plants.push({ id: id++, zone: 'main', kind: KINDS[i % KINDS.length], stage: STAGES[(i * 7) % STAGES.length], withered: i % 23 === 0, dead: i % 23 === 11, moist: i % 3 === 0, thirsty: i % 3 === 1 && i % 23 !== 0, x, y });
 });
 (q.has('stages') ? [] : ZONES.filter((z) => isZoneUnlocked(z, level))).forEach((z, k) => {
   for (let y = 0; y < z.rows; y += 2) for (let x = 0; x < z.cols; x += 2) {
@@ -57,7 +57,18 @@ const command = q.has('theta')
 // ?scene=pet: sân thú cưng (&species=bunny&cam=x,y,z&look=x,y,z để đặt góc nhìn)
 const nums = (k) => q.get(k)?.split(',').map(Number);
 const petView = q.has('cam') ? { position: nums('cam'), target: nums('look') ?? [0, 1, 0.5] } : null;
-const pet = { species: q.get('species') ?? 'bunny', stage: q.get('petStage') ?? 'adult', mood: 'happy', accessories: q.get('acc') ? q.get('acc').split(',') : [], excited: false, play: null }; // ?acc=acc_beanie,acc_scarf: đeo nhiều món
+const PetSceneOrReacting = (props) => (q.get('react') ? <ReactingPetScene {...props} /> : <PetScene {...props} />);
+const pet = { species: q.get('species') ?? 'bunny', stage: q.get('petStage') ?? 'adult', mood: q.get('mood') ?? 'happy', hungry: q.has('hungry'), accessories: q.get('acc') ? q.get('acc').split(',') : [], excited: false, play: null, onTouch: (part) => console.info('touch', part) }; // ?acc=acc_beanie,acc_scarf: đeo nhiều món; bấm vào bé thì in bộ phận được chạm ra console
+// &react=goal: bé diễn phản ứng (petReactions.REACTIONS: head, ears, face, belly, back, feet, session, task, goal, level...)
+// lặp lại mỗi `every` mili giây (mặc định 2500) để chụp ảnh giữa màn diễn
+function ReactingPetScene(props) {
+  const [n, setN] = useState(1);
+  useEffect(() => {
+    const id = setInterval(() => setN((v) => v + 1), Number(q.get('every') ?? 2500));
+    return () => clearInterval(id);
+  }, []);
+  return <PetScene {...props} pet={{ ...props.pet, react: { kind: q.get('react'), n } }} />;
+}
 
 // ?scene=datepicker: soi ô chọn ngày (&open=1 mở sẵn lịch, &value=2026-12-05)
 function DatePickerDemo() {
@@ -125,7 +136,7 @@ createRoot(document.getElementById('root')).render(
     {q.get('scene') === 'datepicker' ? (
       <DatePickerDemo />
     ) : q.get('scene') === 'pet' ? (
-      <PetScene
+      <PetSceneOrReacting
         pet={pet}
         view={petView}
         still={q.has('still')}

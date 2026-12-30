@@ -10,6 +10,7 @@ const STATUS = {
   cancelled: { text: 'Đã hủy', cls: 'text-ink-400' },
   refunded: { text: 'Đã hoàn tiền', cls: 'text-berry-500' },
 };
+const METHOD_NAMES = { demo: 'Giả lập', momo: 'MoMo sandbox', zalopay: 'ZaloPay sandbox' };
 const EMPTY = { name: '', priceVnd: '', coins: '', bonusCoins: '0', isActive: true };
 
 function PackageForm({ initial, busy, onSubmit, onCancel }) {
@@ -195,7 +196,10 @@ export default function TopupsTab({ notify }) {
             <tbody className="divide-y-2 divide-ink-700">
               {(data?.topups ?? []).map((t) => (
                 <tr key={t.id}>
-                  <td className="py-2 font-mono text-xs font-bold">{t.code}</td>
+                  <td className="py-2 font-mono text-xs font-bold" title={t.gatewayTransId ? `Mã giao dịch của cổng: ${t.gatewayTransId}` : undefined}>
+                    {t.code}
+                    <span className="block font-sans text-[11px] font-semibold text-ink-400">{METHOD_NAMES[t.method]}</span>
+                  </td>
                   <td>
                     <p className="font-bold">{t.user.displayName}</p>
                     <p className="text-xs text-ink-400">{t.user.email}</p>

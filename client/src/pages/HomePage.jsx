@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import ThemeToggle from '../components/ThemeToggle.jsx';
 import { useAuth, useStats } from '../context/AuthContext.jsx';
-import { getPet } from '../api/pet.api.js';
 import { getDays } from '../api/stats.api.js';
+import StatsPanel from '../components/StatsPanel.jsx';
+import { APP_NAME } from '../data/brand.js';
 
-// Trang chủ vừa khít một màn hình, không cuộn: chỉ giữ phần cần nhìn ngay (tiến độ hôm nay, lịch tháng).
-// Chỉ số và tên thú cưng lấy từ API của người dùng đăng nhập.
+// Trang chủ gói gọn trong một màn hình rộng: trái là tiến độ hôm nay, chỉ số và biểu đồ tuần; phải là lịch tháng.
 
 const CARD = 'rounded-3xl border-2 border-paper-line bg-plum shadow-[0_4px_0_var(--color-paper-line)]';
 
@@ -14,15 +14,15 @@ function Header() {
   const { user } = useAuth();
   return (
     <header className="flex items-center justify-between">
-      <div>
-        <p className="text-xs font-bold text-fg/60">Chào {user.displayName} 👋</p>
-        <h1 className="text-xl font-black leading-tight">Hôm nay học gì nào?</h1>
+      <div className="flex items-center gap-3">
+        <img src="/logo-mark.webp" alt={APP_NAME} className="h-14 w-auto" />
+        <div>
+          <p className="text-xs font-bold text-fg/60">Chào {user.displayName} 👋</p>
+          <h1 className="text-xl font-black leading-tight">Hôm nay học gì nào?</h1>
+        </div>
       </div>
       <div className="flex items-center gap-2">
         <ThemeToggle />
-        <Link to="/" aria-label="Trang chủ">
-          <img src="/favicon.svg" alt="" className="h-8 w-8" />
-        </Link>
       </div>
     </header>
   );
@@ -32,7 +32,7 @@ function Ring({ percent }) {
   const r = 34;
   const c = 2 * Math.PI * r;
   return (
-    <div className="relative h-20 w-20 shrink-0 lg:h-32 lg:w-32">
+    <div className="relative h-20 w-20 shrink-0">
       <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
         <circle cx="40" cy="40" r={r} fill="none" strokeWidth="9" className="stroke-white/15" />
         <circle
@@ -47,7 +47,7 @@ function Ring({ percent }) {
           className="stroke-sun"
         />
       </svg>
-      <span className="absolute inset-0 flex items-center justify-center text-base font-black lg:text-2xl">{percent}%</span>
+      <span className="absolute inset-0 flex items-center justify-center text-base font-black">{percent}%</span>
     </div>
   );
 }
@@ -59,29 +59,29 @@ function Hero() {
   const levelPercent = Math.round(((s.xp - s.levelStartXp) / (s.nextLevelXp - s.levelStartXp)) * 100);
 
   return (
-    <div className="relative flex flex-col justify-center overflow-hidden rounded-3xl text-white bg-linear-to-br from-cobalt to-hero p-4 shadow-[0_5px_0_var(--color-cobalt)] lg:flex-1 lg:p-8">
-      <span className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10 lg:-right-12 lg:-top-16 lg:h-56 lg:w-56" />
-      <div className="relative flex items-center gap-4 lg:gap-8">
+    <div className="relative flex shrink-0 flex-col overflow-hidden rounded-3xl text-white bg-linear-to-br from-cobalt to-hero p-4 shadow-[0_5px_0_var(--color-cobalt)] lg:flex-row lg:items-center lg:gap-6 lg:px-6">
+      <span className="pointer-events-none absolute -right-8 -top-10 h-32 w-32 rounded-full bg-white/10" />
+      <div className="relative flex min-w-0 flex-1 items-center gap-4">
         <Ring percent={dailyPercent} />
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-white/60 lg:text-sm">Mục tiêu hôm nay</p>
-          <p className="text-lg font-black leading-tight lg:text-4xl">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-white/60">Mục tiêu hôm nay</p>
+          <p className="text-lg font-black leading-tight lg:text-2xl">
             {s.dailyMinutes}/{s.dailyGoalMinutes} phút
           </p>
-          <p className="mt-1 flex items-center justify-between text-[11px] font-bold lg:mt-3 lg:text-sm">
+          <p className="mt-1 flex items-center justify-between text-[11px] font-bold lg:text-xs">
             <span>Cấp {s.level}</span>
             <span className="text-white/60">
               {s.xp}/{s.nextLevelXp} XP
             </span>
           </p>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/15 lg:h-3">
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/15">
             <div className="h-full rounded-full bg-sun" style={{ width: `${levelPercent}%` }} />
           </div>
         </div>
       </div>
       <Link
         to="/study"
-        className="relative mt-3 block rounded-2xl bg-sun py-2.5 text-center text-sm font-black text-onsun shadow-[0_4px_0_#c9a600] active:translate-y-1 active:shadow-none lg:mt-8 lg:py-4 lg:text-lg"
+        className="relative mt-3 block rounded-2xl bg-sun py-2.5 text-center text-sm font-black text-onsun shadow-[0_4px_0_#c9a600] active:translate-y-1 active:shadow-none lg:mt-0 lg:shrink-0 lg:px-6 lg:py-3.5 lg:text-base"
       >
         ▶ Bắt đầu phiên {settings.focusMinutes} phút
       </Link>
@@ -97,12 +97,12 @@ function Stats() {
     { icon: '⚡', value: s.xp, label: 'XP' },
   ];
   return (
-    <div className="grid grid-cols-3 gap-3 lg:gap-6">
+    <div className="grid shrink-0 grid-cols-3 gap-3 lg:gap-4">
       {stats.map((x) => (
-        <div key={x.label} className={`${CARD} px-2 py-2 text-center lg:py-6`}>
-          <p className="text-lg leading-tight lg:text-4xl">{x.icon}</p>
-          <p className="text-base font-black leading-tight lg:mt-1 lg:text-3xl">{x.value}</p>
-          <p className="text-[10px] font-semibold text-fg/60 lg:text-sm">{x.label}</p>
+        <div key={x.label} className={`${CARD} px-2 py-2 text-center lg:flex lg:items-center lg:justify-center lg:gap-2`}>
+          <p className="text-lg leading-tight">{x.icon}</p>
+          <p className="text-base font-black leading-tight lg:text-xl">{x.value}</p>
+          <p className="text-[10px] font-semibold text-fg/60 lg:text-xs">{x.label}</p>
         </div>
       ))}
     </div>
@@ -141,20 +141,20 @@ function Calendar() {
     const d = new Date(y, m + n, 1);
     return { y: d.getFullYear(), m: d.getMonth() };
   });
-  const nav = 'flex h-8 w-8 items-center justify-center rounded-full border-2 border-paper-line text-sm font-black lg:h-10 lg:w-10';
+  const nav = 'flex h-8 w-8 items-center justify-center rounded-full border-2 border-paper-line text-sm font-black';
 
   return (
-    <div className={`${CARD} flex flex-col gap-3 p-4 lg:flex-1 lg:p-8`}>
+    <div className={`${CARD} flex flex-col gap-3 p-4 lg:min-h-0 lg:p-5`}>
       <div className="flex items-center justify-between">
         <button type="button" aria-label="Tháng trước" onClick={() => shift(-1)} className={nav}>‹</button>
-        <p className="text-sm font-black lg:text-xl">
+        <p className="text-sm font-black lg:text-lg">
           {MONTHS[view.m]} {view.y}
         </p>
         <button type="button" aria-label="Tháng sau" onClick={() => shift(1)} className={nav}>›</button>
       </div>
-      <div className="grid flex-1 grid-cols-7 auto-rows-fr gap-y-1 text-center">
+      <div className="grid min-h-0 flex-1 grid-cols-7 gap-y-1 text-center" style={{ gridTemplateRows: `auto repeat(${Math.ceil(cells.length / 7)}, 1fr)` }}>
         {WEEKDAYS.map((d) => (
-          <span key={d} className="text-[10px] font-bold text-fg/60 lg:text-sm">{d}</span>
+          <span key={d} className="text-[10px] font-bold text-fg/60 lg:text-xs">{d}</span>
         ))}
         {cells.map((day, i) => {
           if (!day) return <span key={`e${i}`} />;
@@ -164,7 +164,7 @@ function Calendar() {
           return (
             <span key={day} className="flex items-center justify-center">
               <span
-                className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold lg:h-12 lg:w-12 lg:text-base ${
+                className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold lg:h-10 lg:w-10 lg:text-sm ${
                   done ? 'border-cobalt bg-cobalt text-white' : isToday ? 'border-sun' : 'border-transparent'
                 }`}
               >
@@ -174,36 +174,29 @@ function Calendar() {
           );
         })}
       </div>
-      <p className="flex items-center justify-center gap-2 text-[11px] font-bold text-fg/60 lg:text-sm">
-        <span className="h-3 w-3 rounded-full bg-cobalt" /> Đã học · 🔥 {s.streak} ngày liên tiếp ·{' '}
-        <Link to="/stats" className="text-cobalt">Xem thống kê →</Link>
+      <p className="flex items-center justify-center gap-2 text-[11px] font-bold text-fg/60 lg:text-xs">
+        <span className="h-3 w-3 rounded-full bg-cobalt" /> Đã học · 🔥 {s.streak} ngày liên tiếp
       </p>
     </div>
   );
 }
 
 export default function HomePage() {
-  const [petName, setPetName] = useState('');
-  useEffect(() => {
-    getPet().then((p) => setPetName(p.name)).catch(() => {});
-  }, []);
-
+  // Màn hình rộng: cả trang vừa đúng một màn hình (trừ thanh tab dưới), biểu đồ và lịch co giãn theo chiều cao còn lại.
+  // Cửa sổ quá thấp thì giữ chiều cao tối thiểu và cuộn; điện thoại xếp một cột.
   return (
-    // 5.5rem = chiều cao thanh tab dưới. Xếp từ trên xuống với khoảng cách cố định, không dàn đều theo chiều cao màn hình; chỉ cuộn khi màn hình quá thấp
-    <div className="flex h-[calc(100dvh-5.5rem)] flex-col gap-4 overflow-y-auto px-4 pb-4 pt-4 sm:gap-5 sm:pt-6 md:px-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr_auto] lg:gap-6">
-      <div className="lg:col-span-2">
-        <Header />
-      </div>
-      <div className="flex flex-col gap-4 sm:gap-5 lg:gap-6">
-        <Hero />
-        <Stats />
-      </div>
-      <div className="flex flex-col gap-4 sm:gap-5 lg:gap-6">
+    <div className="flex flex-col gap-4 px-4 pb-28 pt-4 md:px-8 lg:h-dvh lg:min-h-[38rem] lg:pb-[5.75rem]">
+      <Header />
+      <div className="flex flex-col gap-4 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[3fr_2fr] lg:grid-rows-[minmax(0,1fr)]">
+        <div className="contents lg:flex lg:min-h-0 lg:flex-col lg:gap-4">
+          <Hero />
+          <Stats />
+          <section id="thong-ke" className="order-last scroll-mt-2 lg:order-none lg:min-h-0 lg:flex-1">
+            <StatsPanel />
+          </section>
+        </div>
         <Calendar />
       </div>
-      <Link to="/pet" className="lg:col-span-2 text-center text-[11px] text-fg/50 lg:text-sm">
-        {petName || 'Thú cưng'} đang chờ bạn ghé thăm 🐣
-      </Link>
     </div>
   );
 }

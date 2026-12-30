@@ -5,7 +5,7 @@
  */
 import pool from '../config/db.js';
 import ApiError from '../utils/ApiError.js';
-import { timeScaleFor } from '../utils/rules.js';
+import { breaksFor, streakNow, timeScaleFor } from '../utils/rules.js';
 
 // Hồ sơ trả về client: thông tin tài khoản, chỉ số trò chơi hóa và tiến độ hôm nay
 export async function getProfile(userId, conn = pool) {
@@ -38,7 +38,7 @@ export function toProfile(u) {
     timeScale: timeScaleFor(u.email), // > 1: tài khoản demo chạy thời gian ảo
     xp: u.total_xp,
     coins: u.coins,
-    streak: u.current_streak,
+    streak: streakNow(u.current_streak, u.last_study_date),
     longestStreak: u.longest_streak,
     lastStudyDate: u.last_study_date,
     level: {
@@ -53,13 +53,17 @@ export function toProfile(u) {
 }
 
 // Chuyển dòng pomodoro_settings thành object camelCase cho client
-export const toSettings = (s) => ({
-  focusMinutes: s.focus_minutes,
-  shortBreakMinutes: s.short_break_minutes,
-  longBreakMinutes: s.long_break_minutes,
-  sessionsBeforeLongBreak: s.sessions_before_long_break,
-  soundEnabled: Boolean(s.sound_enabled),
-});
+// Giờ nghỉ luôn suy ra từ số phút học (breaksFor), cột trong bảng chỉ lưu lại kết quả ở lần lưu gần nhất
+export const toSettings = (s) => {
+  const breaks = breaksFor(s.focus_minutes);
+  return {
+    focusMinutes: s.focus_minutes,
+    shortBreakMinutes: breaks.short,
+    longBreakMinutes: breaks.long,
+    sessionsBeforeLongBreak: breaks.sessionsBeforeLong,
+    soundEnabled: Boolean(s.sound_enabled),
+  };
+};
 
 // Tua thời gian 1 ngày cho tài khoản demo: lùi mọi mốc thời gian của tài khoản 24 giờ (phiên học, phần thưởng, cây,
 // thú cưng, ngày học gần nhất) như thể đã qua một ngày, để xem cây khát/héo, thú cưng đói/buồn, chuỗi ngày, trần XP
@@ -75,4 +79,30 @@ export async function skipDemoDay(conn, userId) {
   await conn.query(`UPDATE rewards SET created_at = DATE_SUB(created_at, ${day}) WHERE user_id = ?`, [userId]);
   await conn.query(`UPDATE plants SET planted_at = DATE_SUB(planted_at, ${day}), last_watered_at = DATE_SUB(last_watered_at, ${day}) WHERE user_id = ?`, [userId]);
   await conn.query(`UPDATE pets SET last_fed_at = DATE_SUB(last_fed_at, ${day}), created_at = DATE_SUB(created_at, ${day}) WHERE user_id = ?`, [userId]);
+}
+
+// Tua về 1 ngày (ngược với skipDemoDay) để lấy lại trạng thái cây/thú cưng trước khi tua, phục vụ kiểm thử.
+// Mỗi dòng dời tới tối đa 1 ngày nhưng không vượt quá hiện tại (dòng mới tạo sau khi tua chỉ dời tới "bây giờ"),
+// nên không có mốc nào nằm ở tương lai; các cột cùng một dòng dời cùng khoảng để giữ thứ tự (phiên vẫn đủ phút).
+// Khoảng dời tính trước trong bảng phụ vì MySQL gán cột từ trái sang phải: tính ngay trong SET thì cột sau
+// thấy giá trị đã dời của cột trước.
+export async function rewindDemoDay(conn, userId) {
+  const DAY = 86400;
+  const shiftRows = (table, cols, latest) => conn.query(
+    `UPDATE ${table} t JOIN (
+       SELECT id, GREATEST(0, LEAST(${DAY}, TIMESTAMPDIFF(SECOND, ${latest}, NOW()))) sec FROM ${table} WHERE user_id = ?
+     ) x ON x.id = t.id
+     SET ${cols.map((c) => `t.${c} = DATE_ADD(t.${c}, INTERVAL x.sec SECOND)`).join(', ')}`,
+    [userId],
+  );
+  await conn.query(
+    `UPDATE users SET last_study_date = LEAST(DATE_ADD(last_study_date, INTERVAL 1 DAY), CURDATE()),
+       created_at = LEAST(DATE_ADD(created_at, INTERVAL 1 DAY), NOW()) WHERE id = ?`,
+    [userId],
+  );
+  await shiftRows('study_sessions', ['started_at', 'ended_at', 'last_active_at', 'paused_at'],
+    'GREATEST(started_at, COALESCE(ended_at, started_at), COALESCE(last_active_at, started_at), COALESCE(paused_at, started_at))');
+  await shiftRows('rewards', ['created_at'], 'created_at');
+  await shiftRows('plants', ['planted_at', 'last_watered_at'], 'GREATEST(planted_at, COALESCE(last_watered_at, planted_at))');
+  await shiftRows('pets', ['created_at', 'last_fed_at'], 'GREATEST(created_at, COALESCE(last_fed_at, created_at))');
 }

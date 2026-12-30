@@ -1,11 +1,13 @@
 /**
  * TẬP TIN: services/mail.service.js – gửi email qua SMTP (nodemailer, mặc định Gmail).
- * VAI TRÒ: gửi email xác minh tài khoản và email đặt lại mật khẩu có nút bấm chứa token.
+ * VAI TRÒ: gửi email xác minh tài khoản (mã 6 chữ số), email đặt lại mật khẩu (nút bấm chứa token)
+ *   và thư admin trả lời đối tác thuê quảng cáo.
  * HOẠT ĐỘNG: chưa cấu hình SMTP_USER/SMTP_PASS thì không gửi; ở môi trường dev link được in ra console.
  */
 import { lookup } from 'node:dns/promises';
 import nodemailer from 'nodemailer';
 import env from '../config/env.js';
+import { APP_NAME } from '../config/brand.js';
 import ApiError from '../utils/ApiError.js';
 
 // Gửi email qua SMTP (cấu hình trong server/.env). Chưa cấu hình thì in liên kết ra console thay vì gửi.
@@ -44,12 +46,30 @@ export async function verifyMailer() {
 // Thoát ký tự HTML để tên người dùng không chèn được mã vào nội dung email
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// Email chỉ có mã (không nút bấm): mã to ở giữa để người dùng chép vào trang xác minh
+function codeLayout({ name, intro, code, note }) {
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f3fc;padding:24px">
+    <div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px;color:#1d1535">
+      <h2 style="margin:0 0 16px;color:#58a700">${APP_NAME}</h2>
+      <p>Chào ${escapeHtml(name)},</p>
+      <p>${intro}</p>
+      <p style="text-align:center;margin:28px 0">
+        <span style="display:inline-block;background:#f6f3fc;border:2px solid #58cc02;border-radius:12px;padding:12px 24px;font-size:32px;font-weight:bold;letter-spacing:10px;color:#1d1535">${code}</span>
+      </p>
+      <p style="font-size:13px;color:#6e6690">${note}</p>
+    </div>
+  </div>`;
+  const text = `Chào ${name},\n\n${intro.replace(/<[^>]+>/g, '')}\n\nMã xác minh: ${code}\n\n${note}`;
+  return { html, text };
+}
+
 // Khung email chung: lời chào, đoạn giải thích, một nút bấm và liên kết dự phòng
 function layout({ name, intro, button, link, note }) {
   const html = `
   <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f3fc;padding:24px">
     <div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px;color:#1d1535">
-      <h2 style="margin:0 0 16px;color:#58a700">🌱 Study Garden</h2>
+      <h2 style="margin:0 0 16px;color:#58a700">${APP_NAME}</h2>
       <p>Chào ${escapeHtml(name)},</p>
       <p>${intro}</p>
       <p style="text-align:center;margin:28px 0">
@@ -83,10 +103,10 @@ export function sendResetPasswordEmail(user, token) {
   const link = `${env.clientUrl}/reset-password?token=${encodeURIComponent(token)}`;
   return send(
     user.email,
-    'Đặt lại mật khẩu Study Garden',
+    `Đặt lại mật khẩu ${APP_NAME}`,
     layout({
       name: user.display_name,
-      intro: 'Bạn (hoặc ai đó) vừa yêu cầu đặt lại mật khẩu cho tài khoản Study Garden. Bấm nút bên dưới để đặt mật khẩu mới.',
+      intro: `Bạn (hoặc ai đó) vừa yêu cầu đặt lại mật khẩu cho tài khoản ${APP_NAME}. Bấm nút bên dưới để đặt mật khẩu mới.`,
       button: 'Đặt lại mật khẩu',
       link,
       note: 'Liên kết có hiệu lực trong 1 giờ và chỉ dùng được một lần. Nếu bạn không yêu cầu, hãy bỏ qua email này, mật khẩu của bạn vẫn giữ nguyên.',
@@ -95,19 +115,30 @@ export function sendResetPasswordEmail(user, token) {
   );
 }
 
-// Email xác minh tài khoản: link /verify-email?token=... (hạn 2 ngày)
-export function sendVerificationEmail(user, token) {
-  const link = `${env.clientUrl}/verify-email?token=${encodeURIComponent(token)}`;
+// Email xác minh tài khoản: mã 6 chữ số, người dùng nhập ở trang /verify-email (hiệu lực ít nhất `minutes` phút)
+export function sendVerificationEmail(user, code, minutes) {
   return send(
-    user.email,
-    'Xác minh email Study Garden',
-    layout({
+    `${user.email}`,
+    `Mã xác minh ${APP_NAME}: ${code}`,
+    codeLayout({
       name: user.display_name,
-      intro: 'Cảm ơn bạn đã đăng ký Study Garden. Bấm nút bên dưới để xác minh địa chỉ email.',
-      button: 'Xác minh email',
-      link,
-      note: 'Liên kết có hiệu lực trong 2 ngày. Nếu bạn không đăng ký, hãy bỏ qua email này.',
+      intro: `Cảm ơn bạn đã đăng ký ${APP_NAME}. Nhập mã dưới đây ở trang xác minh email để hoàn tất.`,
+      code,
+      note: `Mã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này cho ai. Nếu bạn không đăng ký, hãy bỏ qua email này.`,
     }),
-    link,
+    `mã ${code}`,
   );
+}
+
+// Thư admin trả lời yêu cầu thuê quảng cáo: nội dung do admin viết (đã gồm lời chào), giữ xuống dòng, thoát HTML
+export function sendInquiryReply({ to, subject, body }) {
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;background:#f6f3fc;padding:24px">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;padding:28px;color:#1d1535;line-height:1.55">
+      <h2 style="margin:0 0 16px;color:#58a700">${APP_NAME}</h2>
+      <div>${escapeHtml(body).replace(/\r?\n/g, '<br>')}</div>
+      <p style="margin-top:24px;font-size:13px;color:#6e6690">Thư này trả lời yêu cầu hợp tác quảng cáo bạn đã gửi tại trang liên hệ của ${APP_NAME}. Bạn có thể trả lời trực tiếp thư này.</p>
+    </div>
+  </div>`;
+  return send(to, subject, { html, text: body }, subject);
 }

@@ -2,6 +2,7 @@
  * TẬP TIN: pages/StatsPage.jsx – trang Thống kê (/stats), Đợt 4.
  * VAI TRÒ: thống kê học tập theo tuần (T2–CN) và theo ngày; số liệu tính ở server từ phiên học và phần thưởng
  *   (/api/stats), không có bảng thống kê riêng.
+ *   Mở từ nút "Xem chi tiết" của biểu đồ ở Trang chủ (components/StatsPanel.jsx, cũng là nơi chứa biểu đồ dùng chung).
  * HOẠT ĐỘNG: chọn tuần bằng ‹ ›, bấm một cột ngày để xem chi tiết ngày đó (các phiên, thưởng theo nguồn).
  *   Biểu đồ cột một chuỗi số liệu (phút học) nên dùng một màu; cột đạt mục tiêu ngày đổi màu kèm dấu ✓.
  */
@@ -10,10 +11,9 @@ import { Link } from 'react-router';
 import { errorMessage } from '../api/http.js';
 import { getDay, getOverview, getWeek } from '../api/stats.api.js';
 import { formatDate } from '../components/DatePicker.jsx';
+import { DAY_NAMES, WeekChart, WeekTable, duration, shortDate, toDate } from '../components/StatsPanel.jsx';
 
-const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-const DAY_NAMES = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-export const REWARD_LABEL = {
+const REWARD_LABEL = {
   session: 'Phiên học',
   task: 'Nhiệm vụ',
   goal: 'Mục tiêu',
@@ -23,24 +23,15 @@ export const REWARD_LABEL = {
   harvest: 'Thu hoạch',
   ad: 'Xem quảng cáo',
   event: 'Quà sự kiện',
+  market: 'Chợ nông sản',
 };
 
-const toDate = (s) => new Date(`${s}T00:00:00`);
 const addDays = (s, n) => {
   const d = toDate(s);
   d.setDate(d.getDate() + n);
   return d.toLocaleDateString('sv-SE');
 };
-const shortDate = (s) => s.slice(8, 10) + '/' + s.slice(5, 7);
 const clock = (dt) => String(dt).slice(11, 16);
-
-// 135 phút -> "2 giờ 15 phút"
-export function duration(min) {
-  if (min < 60) return `${min} phút`;
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return m ? `${h} giờ ${m} phút` : `${h} giờ`;
-}
 
 function Change({ value }) {
   if (value === null || value === undefined) return <span className="text-xs font-bold text-ink-400">chưa có tuần trước để so</span>;
@@ -61,111 +52,6 @@ function Tile({ icon, label, value, sub }) {
       <p className="mt-1 text-2xl font-black leading-tight">{value}</p>
       {sub && <div className="mt-1">{sub}</div>}
     </div>
-  );
-}
-
-// Biểu đồ cột phút học từng ngày trong tuần, có vạch mục tiêu ngày
-function WeekChart({ week, selected, onSelect }) {
-  const [hover, setHover] = useState(null);
-  const goal = week.dailyGoalMinutes;
-  const top = Math.max(goal, ...week.days.map((d) => d.minutes), 10) * 1.15;
-  const goalPct = goal > 0 ? (goal / top) * 100 : null;
-
-  return (
-    <div className="relative">
-      <div className="relative flex h-56 items-end gap-2 border-b-2 border-ink-700 px-1 sm:gap-4">
-        {goalPct !== null && (
-          <div className="pointer-events-none absolute inset-x-0 border-t-2 border-dashed border-gold-500/70" style={{ bottom: `${goalPct}%` }}>
-            <span className="absolute -top-5 right-0 rounded bg-ink-900 px-1 text-[11px] font-bold text-gold-500">
-              Mục tiêu {goal} phút
-            </span>
-          </div>
-        )}
-        {week.days.map((d, i) => {
-          const isSel = d.date === selected;
-          const isFuture = d.date > week.today;
-          const h = (d.minutes / top) * 100;
-          return (
-            <button
-              key={d.date}
-              type="button"
-              disabled={isFuture}
-              onClick={() => onSelect(d.date)}
-              onMouseEnter={() => setHover(i)}
-              onMouseLeave={() => setHover(null)}
-              onFocus={() => setHover(i)}
-              onBlur={() => setHover(null)}
-              aria-label={`${DAY_NAMES[toDate(d.date).getDay()]} ${formatDate(d.date)}: ${d.minutes} phút, ${d.sessions} phiên`}
-              className={`group relative flex h-full flex-1 items-end justify-center rounded-t-lg ${isSel ? 'bg-ink-700/60' : 'hover:bg-ink-700/30'} disabled:cursor-default`}
-            >
-              {d.minutes > 0 && (
-                <span
-                  className={`w-3/5 max-w-12 rounded-t ${d.goalReached ? 'bg-grass-500' : 'bg-sky-500'} ${isSel ? '' : 'opacity-85'}`}
-                  style={{ height: `${h}%`, minHeight: 4 }}
-                />
-              )}
-              {isSel && d.minutes > 0 && (
-                <span className="absolute text-xs font-black" style={{ bottom: `calc(${h}% + 4px)` }}>
-                  {d.minutes}
-                </span>
-              )}
-              {hover === i && !isFuture && (
-                <span className="pointer-events-none absolute bottom-full z-10 mb-1 w-max rounded-xl border-2 border-ink-600 bg-ink-950 px-3 py-2 text-left text-xs font-bold shadow-lg">
-                  <span className="block font-black">
-                    {DAY_NAMES[toDate(d.date).getDay()]} {shortDate(d.date)}
-                  </span>
-                  <span className="block">{duration(d.minutes)} · {d.sessions} phiên</span>
-                  <span className="block text-ink-400">+{d.xp} XP · +{d.coins} xu</span>
-                  {d.goalReached && <span className="block text-grass-500">✓ Đạt mục tiêu ngày</span>}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex gap-2 px-1 pt-2 sm:gap-4">
-        {week.days.map((d, i) => (
-          <span key={d.date} className={`flex-1 text-center text-[11px] font-bold leading-tight ${d.date === week.today ? 'text-sky-500' : 'text-ink-400'}`}>
-            {WEEKDAYS[i]}
-            <span className="block">{shortDate(d.date)}</span>
-            <span className="block h-4 text-grass-500">{d.goalReached ? '✓' : ''}</span>
-          </span>
-        ))}
-      </div>
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-bold text-ink-400">
-        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm bg-sky-500" /> Phút học</span>
-        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-sm bg-grass-500" /> ✓ Đạt mục tiêu ngày</span>
-        <span>Bấm vào một ngày để xem chi tiết</span>
-      </p>
-    </div>
-  );
-}
-
-// Bảng số liệu thay cho biểu đồ (đọc chính xác, dùng được với trình đọc màn hình)
-function WeekTable({ week }) {
-  return (
-    <table className="w-full text-sm">
-      <thead className="text-left text-xs text-ink-400">
-        <tr>
-          <th className="py-1">Ngày</th>
-          <th className="py-1 text-right">Phút</th>
-          <th className="py-1 text-right">Phiên</th>
-          <th className="py-1 text-right">XP</th>
-          <th className="py-1 text-right">Xu</th>
-        </tr>
-      </thead>
-      <tbody className="font-bold">
-        {week.days.map((d, i) => (
-          <tr key={d.date} className="border-t border-ink-700">
-            <td className="py-1.5">{WEEKDAYS[i]} {shortDate(d.date)} {d.goalReached && <span className="text-grass-500">✓</span>}</td>
-            <td className="py-1.5 text-right">{d.minutes}</td>
-            <td className="py-1.5 text-right">{d.sessions}</td>
-            <td className="py-1.5 text-right">{d.xp}</td>
-            <td className="py-1.5 text-right">{d.coins}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 
@@ -313,7 +199,10 @@ export default function StatsPage() {
   return (
     <div className="space-y-4 pt-2">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-black">Thống kê</h1>
+        <div className="flex items-center gap-3">
+          <Link to="/" aria-label="Về Trang chủ" title="Về Trang chủ" className={nav}>←</Link>
+          <h1 className="text-2xl font-black">Thống kê</h1>
+        </div>
         <div className="flex items-center gap-2">
           <button type="button" aria-label="Tuần trước" className={nav} onClick={() => setAnchor(addDays(week.start, -7))}>‹</button>
           <span className="min-w-36 text-center text-sm font-extrabold">
